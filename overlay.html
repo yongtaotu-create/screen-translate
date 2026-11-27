@@ -7,7 +7,7 @@
     *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;font-family:system-ui,'Microsoft YaHei',sans-serif}
     canvas{width:100%;height:100%;display:block;cursor:crosshair}
     .hint{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#101722eb;color:white;padding:9px 16px;border-radius:8px;font-size:14px;pointer-events:none}.hint[hidden]{display:none}
-    .card{position:fixed;z-index:2;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:#101722f5;color:#eaf1fb;border:1px solid #4b6681;border-radius:12px;padding:16px;box-shadow:0 14px 48px #000a;cursor:default}
+    .card{position:fixed;z-index:4;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:#101722f5;color:#eaf1fb;border:1px solid #4b6681;border-radius:12px;padding:16px;box-shadow:0 14px 48px #000a;cursor:default}
     .card[hidden]{display:none}.top,.label{display:flex;justify-content:space-between;align-items:center;gap:8px}.top{margin-bottom:8px}
     h1{font-size:17px;margin:0}.status{color:#9cb9d7;font-size:13px;margin:0 0 12px;min-height:19px}
     .label{font-size:13px;color:#afc6dd;margin:11px 0 6px}textarea{width:100%;min-height:83px;resize:vertical;background:#172331;color:#f1f6fc;border:1px solid #34465b;border-radius:8px;padding:9px;font:14px/1.45 system-ui,'Microsoft YaHei',sans-serif}
@@ -17,8 +17,8 @@
     .toolbar .toolbar-status{font-size:12px;color:#afc6dd;white-space:nowrap}.toolbar .divider{width:1px;height:22px;background:#4b6681;margin:0 2px}
     .text-editor{position:fixed;z-index:5;min-width:110px;max-width:300px;padding:5px 7px;border:2px solid #2587ea;border-radius:5px;background:#101722;color:white;font:18px 'Microsoft YaHei',sans-serif;outline:none}
     .text-layer{position:fixed;z-index:1;inset:0;pointer-events:none}.text-layer[hidden]{display:none}
-    .text-line{position:absolute;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(15,25,39,.94);color:white;font-weight:700;padding:4px;line-height:1.15;user-select:text;pointer-events:none;box-sizing:border-box}
-    .text-layer.original .text-line{background:transparent;color:transparent}.text-line::selection{background:#2587ea;color:white}
+    .text-line{position:absolute;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-family:'Microsoft YaHei',system-ui,sans-serif;font-weight:500;border-radius:3px;user-select:text;pointer-events:none;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center}
+    .text-layer.original .text-line{background:transparent!important;color:transparent!important;box-shadow:none!important}.text-line::selection{background:#2587ea;color:white}
     body.select-mode .text-line{pointer-events:auto;cursor:text}
   </style>
 </head>
@@ -43,10 +43,67 @@
   </section>
   <script>
     const $=id=>document.getElementById(id), canvas=$('canvas'), ctx=canvas.getContext('2d');
-    let image,start,end,dragging=false,locked=false,mode='translate',selection=null,annotations=[],draft=null,tool='pen',textPoint=null,inlineResult=null,showInlineTranslation=true,clipboardActionTaken=false;
+    const measureCanvas=document.createElement('canvas'), measureCtx=measureCanvas.getContext('2d');
+    let image,imageSampleCanvas=null,imageSampleCtx=null;
+    let start,end,dragging=false,locked=false,mode='translate',selection=null,annotations=[],draft=null,tool='pen',textPoint=null,inlineResult=null,showInlineTranslation=true,clipboardActionTaken=false;
+    const FONT_FAMILY="'Microsoft YaHei',system-ui,sans-serif";
     const point=e=>({x:e.clientX,y:e.clientY});
     const within=(p,r)=>p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h;
     const clamp=(p,r)=>({x:Math.max(r.x,Math.min(r.x+r.w,p.x)),y:Math.max(r.y,Math.min(r.y+r.h,p.y))});
+
+    function prepareSampleCanvas(){
+      if(!image)return;
+      imageSampleCanvas=document.createElement('canvas');
+      imageSampleCanvas.width=image.naturalWidth;
+      imageSampleCanvas.height=image.naturalHeight;
+      imageSampleCtx=imageSampleCanvas.getContext('2d',{willReadFrequently:true});
+      imageSampleCtx.drawImage(image,0,0);
+    }
+
+    function medianNum(arr){
+      if(!arr.length)return 24;
+      const s=arr.slice().sort((a,b)=>a-b);
+      return s[Math.floor(s.length/2)];
+    }
+
+    // 仿微信：采样文字框外缘一圈的原图像素，自动还原最自然的底色和高对比度文字色
+    function sampleRegionTheme(x,y,w,h){
+      if(!imageSampleCtx||!image)return {bg:'rgba(20,28,40,0.94)',fg:'#f4f7fb',border:'rgba(255,255,255,0.08)'};
+      const sx=image.naturalWidth/innerWidth, sy=image.naturalHeight/innerHeight;
+      const ix0=Math.max(0,Math.floor(x*sx)-3), iy0=Math.max(0,Math.floor(y*sy)-3);
+      const ix1=Math.min(image.naturalWidth-1,Math.ceil((x+w)*sx)+3);
+      const iy1=Math.min(image.naturalHeight-1,Math.ceil((y+h)*sy)+3);
+      const rw=Math.max(1,ix1-ix0+1), rh=Math.max(1,iy1-iy0+1);
+      try{
+        const pixels=imageSampleCtx.getImageData(ix0,iy0,rw,rh).data;
+        const rs=[],gs=[],bs=[];
+        const stepX=Math.max(1,Math.floor(rw/18)), stepY=Math.max(1,Math.floor(rh/10));
+        const push=(px,py)=>{
+          const idx=(py*rw+px)*4;
+          rs.push(pixels[idx]); gs.push(pixels[idx+1]); bs.push(pixels[idx+2]);
+        };
+        // 只取外边框上下左右边缘，避开中间的文字笔画
+        for(let px=0;px<rw;px+=stepX){ push(px,0); push(px,rh-1); }
+        for(let py=1;py<rh-1;py+=stepY){ push(0,py); push(rw-1,py); }
+        const r=medianNum(rs), g=medianNum(gs), b=medianNum(bs);
+        const luma=0.299*r+0.587*g+0.114*b;
+        if(luma>=148){
+          return {
+            bg:`rgba(${r},${g},${b},0.97)`,
+            fg:luma>=210?'#1b2028':'#11151c',
+            border:'rgba(0,0,0,0.06)'
+          };
+        }
+        return {
+          bg:`rgba(${r},${g},${b},0.96)`,
+          fg:'#f5f8fc',
+          border:'rgba(255,255,255,0.08)'
+        };
+      }catch(_){
+        return {bg:'rgba(20,28,40,0.94)',fg:'#f4f7fb',border:'rgba(255,255,255,0.08)'};
+      }
+    }
+
     function drawShape(target,item){
       target.save();target.strokeStyle=item.color;target.fillStyle=item.color;target.lineWidth=item.width;target.lineCap='round';target.lineJoin='round';
       const a=item.start,b=item.end||a;
@@ -65,76 +122,190 @@
       }else if(item.type==='ellipse'){
         target.beginPath();target.ellipse((a.x+b.x)/2,(a.y+b.y)/2,Math.max(.1,Math.abs(b.x-a.x)/2),Math.max(.1,Math.abs(b.y-a.y)/2),0,0,Math.PI*2);target.stroke();
       }else if(item.type==='text'){
-        target.font=`bold ${Math.max(17,item.width*5)}px 'Microsoft YaHei',sans-serif`;
+        target.font=`bold ${Math.max(17,item.width*5)}px ${FONT_FAMILY}`;
         target.lineWidth=3;target.strokeStyle='#101722';target.strokeText(item.text,a.x,a.y);target.fillText(item.text,a.x,a.y);
       }
       target.restore();
     }
+
     function wrapText(target,value,maxWidth){
       const rows=[];
       for(const paragraph of String(value||'').split('\n')){
+        if(!paragraph){rows.push('');continue}
         let row='';
         for(const char of paragraph){
-          if(row&&target.measureText(row+char).width>maxWidth){rows.push(row);row=char}else row+=char;
+          if(row&&target.measureText(row+char).width>maxWidth){
+            // 英文尽量按空格断行，避免把单词从中间腰斩
+            const spaceIdx=row.lastIndexOf(' ');
+            if(spaceIdx>0&&/[A-Za-z0-9]/.test(char)&&spaceIdx>=row.length*0.45){
+              rows.push(row.slice(0,spaceIdx));
+              row=row.slice(spaceIdx+1)+char;
+            }else{
+              rows.push(row);
+              row=char===' '?'':char;
+            }
+          }else{
+            row+=char;
+          }
         }
         rows.push(row);
       }
       return rows;
     }
+
+    function drawRoundRect(target,x,y,w,h,radius){
+      const r=Math.min(radius,w/2,h/2);
+      target.beginPath();
+      target.moveTo(x+r,y);
+      target.arcTo(x+w,y,x+w,y+h,r);
+      target.arcTo(x+w,y+h,x,y+h,r);
+      target.arcTo(x,y+h,x,y,r);
+      target.arcTo(x,y,x+w,y,r);
+      target.closePath();
+    }
+
+    // 统一整页中相近字号的文本块，消除忽大忽小的割裂感
+    function harmonizeFontSizes(boxes){
+      if(boxes.length<=1)return;
+      const sorted=boxes.map((b,i)=>({i,size:b.baseFontSize})).sort((a,b)=>a.size-b.size);
+      const clusters=[];
+      for(const item of sorted){
+        const last=clusters.at(-1);
+        if(last&&item.size<=last.anchor*1.2){
+          last.items.push(item);
+        }else{
+          clusters.push({anchor:item.size,items:[item]});
+        }
+      }
+      for(const cluster of clusters){
+        const avg=Math.round(cluster.items.reduce((s,x)=>s+x.size,0)/cluster.items.length);
+        for(const item of cluster.items)boxes[item.i].baseFontSize=avg;
+      }
+    }
+
+    // 统一计算所有译文块的精确布局（Canvas 和 DOM 选字层共用同一份几何与样式）
     function translationBoxes(r){
       const scaleX=r.w/Math.max(1,Math.round(r.w*image.naturalWidth/innerWidth));
       const scaleY=r.h/Math.max(1,Math.round(r.h*image.naturalHeight/innerHeight));
       const lines=inlineResult?.lines;
       if(!Array.isArray(lines)||!lines.length)return [];
-      const boxes=lines.map(line=>({
-        text:line.text,sourceText:line.sourceText,
-        x:r.x+line.bbox.x0*scaleX,y:r.y+line.bbox.y0*scaleY,
-        sourceWidth:(line.bbox.x1-line.bbox.x0)*scaleX,
-        sourceHeight:(line.bbox.y1-line.bbox.y0)*scaleY
-      })).sort((a,b)=>a.y-b.y||a.x-b.x);
+
+      const boxes=lines.map(line=>{
+        const sourceWidth=Math.max(8,(line.bbox.x1-line.bbox.x0)*scaleX);
+        const sourceHeight=Math.max(10,(line.bbox.y1-line.bbox.y0)*scaleY);
+        const estLineCount=Math.max(1,Number(line.lineCount)||String(line.sourceText||'').split('\n').length||1);
+        // 关键修复：按真实单行字高计算字号，不再误用合并后的多行总高度
+        const singleLineHeight=Number(line.lineHeight)>0?line.lineHeight*scaleY:(sourceHeight/estLineCount);
+        const baseFontSize=Math.max(11,Math.min(26,Math.round(singleLineHeight*0.78)));
+        return {
+          text:line.text,
+          sourceText:line.sourceText,
+          x:r.x+line.bbox.x0*scaleX,
+          y:r.y+line.bbox.y0*scaleY,
+          sourceWidth,
+          sourceHeight,
+          singleLineHeight,
+          lineCount:estLineCount,
+          baseFontSize
+        };
+      }).sort((a,b)=>a.y-b.y||a.x-b.x);
+
+      harmonizeFontSizes(boxes);
+
+      const padX=4, padY=2;
       for(const box of boxes){
-        const right=boxes.filter(other=>other!==box&&other.x>box.x+12&&Math.abs(other.y-box.y)<Math.max(14,box.sourceHeight*.55))
-          .reduce((edge,other)=>Math.min(edge,other.x-3),r.x+r.w);
-        box.width=Math.max(12,right-box.x);
-        const next=boxes.filter(other=>other!==box&&other.y>box.y+Math.max(8,box.sourceHeight*.4)&&other.x<box.x+box.width&&other.x+other.sourceWidth>box.x)
-          .reduce((edge,other)=>Math.min(edge,other.y-2),r.y+r.h);
-        box.height=Math.max(12,next-box.y);
-        box.fontSize=Math.max(11,Math.min(18,box.sourceHeight*.85));
+        // 向右最多延伸到相邻文字块之前，避免遮挡右侧文字
+        const rightEdge=boxes
+          .filter(other=>other!==box&&other.x>box.x+box.sourceWidth*0.5&&other.y<box.y+box.sourceHeight&&other.y+other.sourceHeight>box.y)
+          .reduce((edge,other)=>Math.min(edge,other.x-6),r.x+r.w-2);
+        const maxAvailWidth=Math.max(box.sourceWidth+padX*2,rightEdge-box.x);
+
+        // 向下最多延伸到正下方文字块之前
+        const nextY=boxes
+          .filter(other=>other!==box&&other.y>=box.y+Math.max(8,box.sourceHeight*0.5)&&other.x<box.x+maxAvailWidth&&other.x+other.sourceWidth>box.x)
+          .reduce((edge,other)=>Math.min(edge,other.y-3),r.y+r.h-2);
+        const maxAvailHeight=Math.max(box.sourceHeight+padY*2,nextY-box.y);
+
+        // 决定框宽：紧凑贴合译文实际宽度，短译文绝不拉长条遮挡旁边画面；长译文则平滑利用右侧空白
+        let fontSize=box.baseFontSize;
+        measureCtx.font=`500 ${fontSize}px ${FONT_FAMILY}`;
+        const rawSingleLineW=Math.max(...String(box.text||'').split('\n').map(s=>measureCtx.measureText(s).width));
+        const desiredWidth=box.lineCount>1
+          ? Math.max(box.sourceWidth+padX*2,Math.min(maxAvailWidth,Math.max(box.sourceWidth*1.12,rawSingleLineW+padX*2+2)))
+          : Math.max(box.sourceWidth+padX*2,Math.min(maxAvailWidth,rawSingleLineW+padX*2+4));
+        const boxWidth=Math.max(16,Math.min(r.x+r.w-box.x,desiredWidth));
+
+        // 温和自适应缩放字号，保证文字完整放进可用区域不裁切、不溢出
+        let rows,linePx,neededHeight;
+        while(true){
+          measureCtx.font=`500 ${fontSize}px ${FONT_FAMILY}`;
+          linePx=Math.round(fontSize*1.28);
+          rows=wrapText(measureCtx,box.text,Math.max(10,boxWidth-padX*2));
+          neededHeight=rows.length*linePx+padY*2;
+          if(neededHeight<=maxAvailHeight||fontSize<=10)break;
+          fontSize--;
+        }
+
+        const coverX=Math.max(r.x,box.x-2);
+        const coverY=Math.max(r.y,box.y-2);
+        const finalWidth=Math.min(r.x+r.w-coverX,Math.max(boxWidth,box.sourceWidth+4));
+        const finalHeight=Math.min(maxAvailHeight+2,Math.max(box.sourceHeight+4,neededHeight));
+        const theme=sampleRegionTheme(box.x,box.y,box.sourceWidth,box.sourceHeight);
+
+        box.drawX=coverX;
+        box.drawY=coverY;
+        box.width=finalWidth;
+        box.height=finalHeight;
+        box.fontSize=fontSize;
+        box.linePx=linePx;
+        box.rows=rows;
+        box.padX=padX;
+        box.padY=padY;
+        box.theme=theme;
       }
       return boxes;
     }
+
     function paintInlineTranslation(target,r,includeTranslation=showInlineTranslation){
       if(!inlineResult?.text||!includeTranslation||mode!=='translate')return;
-      const pad=4;
       target.save();target.beginPath();target.rect(r.x,r.y,r.w,r.h);target.clip();
       const boxes=translationBoxes(r);
       if(boxes.length){
         for(const box of boxes){
-          let fontSize=box.fontSize,rows;
-          do{
-            target.font=`bold ${fontSize}px 'Microsoft YaHei',sans-serif`;
-            rows=wrapText(target,box.text,Math.max(8,box.width-pad*2));
-            if(rows.length*(fontSize+2)+pad*2<=box.height||fontSize<=11)break;
-            fontSize--;
-          }while(true);
-          const maxRows=Math.max(1,Math.floor((box.height-pad*2)/(fontSize+2)));
-          const visible=rows.slice(0,maxRows);
-          if(rows.length>maxRows)visible[visible.length-1]=visible[visible.length-1].slice(0,-1)+'…';
-          target.fillStyle='rgba(15,25,39,.94)';target.fillRect(box.x,box.y,box.width,Math.min(box.height,Math.max(box.sourceHeight,visible.length*(fontSize+2)+pad*2)));
-          target.fillStyle='#fff';visible.forEach((row,i)=>target.fillText(row,box.x+pad,box.y+pad+fontSize+i*(fontSize+2)));
+          drawRoundRect(target,box.drawX,box.drawY,box.width,box.height,3);
+          target.fillStyle=box.theme.bg;
+          target.fill();
+          target.strokeStyle=box.theme.border;
+          target.lineWidth=1;
+          target.stroke();
+
+          target.font=`500 ${box.fontSize}px ${FONT_FAMILY}`;
+          target.fillStyle=box.theme.fg;
+          target.textBaseline='middle';
+          const totalTextH=box.rows.length*box.linePx;
+          const startY=box.drawY+Math.max(box.padY,(box.height-totalTextH)/2)+box.linePx/2;
+          const maxRows=Math.max(1,Math.floor((box.height-box.padY*2+2)/box.linePx));
+          const visible=box.rows.slice(0,maxRows);
+          if(box.rows.length>maxRows)visible[visible.length-1]=visible[visible.length-1].slice(0,-1)+'…';
+          visible.forEach((row,i)=>target.fillText(row,box.drawX+box.padX,startY+i*box.linePx));
         }
       }else{
-        const fontSize=Math.max(12,Math.min(20,Math.floor(r.h/4))),lineHeight=fontSize+4;
-        target.font=`bold ${fontSize}px 'Microsoft YaHei',sans-serif`;
-        const rows=wrapText(target,inlineResult.text,Math.max(8,r.w-pad*2));
+        const pad=8;
+        const theme=sampleRegionTheme(r.x,r.y,r.w,r.h);
+        const fontSize=Math.max(13,Math.min(18,Math.floor(r.h/4))),lineHeight=Math.round(fontSize*1.35);
+        target.font=`500 ${fontSize}px ${FONT_FAMILY}`;
+        const rows=wrapText(target,inlineResult.text,Math.max(10,r.w-pad*2));
         const maxRows=Math.max(1,Math.floor((r.h-pad*2)/lineHeight));
         const visible=rows.slice(0,maxRows);
         if(rows.length>maxRows)visible[visible.length-1]=visible[visible.length-1].slice(0,-1)+'…';
-        target.fillStyle='rgba(15,25,39,.94)';target.fillRect(r.x,r.y,r.w,Math.min(r.h,visible.length*lineHeight+pad*2));
-        target.fillStyle='#fff';visible.forEach((row,i)=>target.fillText(row,r.x+pad,r.y+pad+fontSize+i*lineHeight));
+        drawRoundRect(target,r.x,r.y,r.w,Math.min(r.h,visible.length*lineHeight+pad*2),4);
+        target.fillStyle=theme.bg;target.fill();
+        target.fillStyle=theme.fg;target.textBaseline='middle';
+        visible.forEach((row,i)=>target.fillText(row,r.x+pad,r.y+pad+lineHeight/2+i*lineHeight));
       }
       target.restore();
     }
+
     function renderTextLayer(){
       const layer=$('textLayer');layer.replaceChildren();
       layer.hidden=!selection||mode!=='translate'||!inlineResult?.text;
@@ -142,20 +313,38 @@
       layer.classList.toggle('original',!showInlineTranslation);
       const r=selection;
       const boxes=translationBoxes(r);
-      const add=(value,x,y,width,height,fontSize)=>{
-        const element=document.createElement('div');element.className='text-line';element.textContent=value;
-        Object.assign(element.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,fontSize:`${fontSize}px`});
+      const add=(value,x,y,width,height,fontSize,linePx,padX,padY,theme)=>{
+        const element=document.createElement('div');
+        element.className='text-line';
+        element.textContent=value;
+        Object.assign(element.style,{
+          left:`${x}px`,
+          top:`${y}px`,
+          width:`${width}px`,
+          height:`${height}px`,
+          fontSize:`${fontSize}px`,
+          lineHeight:`${linePx}px`,
+          padding:`${padY}px ${padX}px`,
+          background:theme.bg,
+          color:theme.fg,
+          boxShadow:`inset 0 0 0 1px ${theme.border}`
+        });
         layer.appendChild(element);
       };
       if(boxes.length){
         for(const box of boxes){
-          add(showInlineTranslation?box.text:(box.sourceText||$('original').value),box.x,box.y,box.width,box.height,box.fontSize);
+          add(
+            showInlineTranslation?box.text:(box.sourceText||$('original').value),
+            box.drawX,box.drawY,box.width,box.height,box.fontSize,box.linePx,box.padX,box.padY,box.theme
+          );
         }
       }else{
-        const fontSize=Math.max(12,Math.min(20,Math.floor(r.h/4)));
-        add(showInlineTranslation?inlineResult.text:$('original').value,r.x,r.y,r.w,r.h,fontSize);
+        const theme=sampleRegionTheme(r.x,r.y,r.w,r.h);
+        const fontSize=Math.max(13,Math.min(18,Math.floor(r.h/4)));
+        add(showInlineTranslation?inlineResult.text:$('original').value,r.x,r.y,r.w,r.h,fontSize,Math.round(fontSize*1.35),8,6,theme);
       }
     }
+
     function draw(){
       if(!image)return;
       canvas.width=Math.round(innerWidth*devicePixelRatio);canvas.height=Math.round(innerHeight*devicePixelRatio);
@@ -170,6 +359,7 @@
         ctx.restore();ctx.strokeStyle='#41c9ff';ctx.lineWidth=2;ctx.strokeRect(r.x,r.y,r.w,r.h);
       }
     }
+
     function cropData(marked=true,includeTranslation=showInlineTranslation,outputScale=1){
       const r=selection,scaleX=image.naturalWidth/innerWidth,scaleY=image.naturalHeight/innerHeight;
       const x0=Math.max(0,Math.floor(r.x*scaleX)),y0=Math.max(0,Math.floor(r.y*scaleY));
@@ -180,6 +370,7 @@
       if(marked){target.save();target.scale(crop.width/sourceWidth*scaleX,crop.height/sourceHeight*scaleY);target.translate(-x0/scaleX,-y0/scaleY);paintInlineTranslation(target,r,includeTranslation);for(const item of annotations)drawShape(target,item);target.restore()}
       return crop.toDataURL('image/png');
     }
+
     function positionCard(x,y,w){
       const cardWidth=Math.min(380,innerWidth-24);
       let left=x+w+14;
@@ -203,7 +394,7 @@
       if(value&&textPoint){annotations.push({type:'text',start:textPoint,text:value,color:$('color').value,width:Number($('size').value)});clipboardActionTaken=true;draw();api.send('copy-selection-image',cropData())}
       textPoint=null;
     }
-    api.on('screen',data=>{mode=data.mode||'translate';$('hint').textContent=mode==='screenshot'?'拖动框选截图区域，松开后自动复制图片 · Esc 关闭':'拖动框选文字区域 · Esc 关闭';image=new Image();image.onload=draw;image.src=data.image});
+    api.on('screen',data=>{mode=data.mode||'translate';$('hint').textContent=mode==='screenshot'?'拖动框选截图区域，松开后自动复制图片 · Esc 关闭':'拖动框选文字区域 · Esc 关闭';image=new Image();image.onload=()=>{prepareSampleCanvas();draw()};image.src=data.image});
     api.on('status',value=>{$('status').textContent=value;if(mode==='translate')$('toolbarStatus').textContent=value});
     api.on('original',value=>{$('original').value=value;renderTextLayer()});
     function showTranslation(value){$('translated').value=value.text;$('translationLabel').textContent=value.label;inlineResult=value;$('toolbarStatus').textContent=value.failed?`完成，${value.failed} 处未翻译 · 可在文字详情中查看`:'翻译完成 · 选中文字即可复制';renderTextLayer();draw();if(!clipboardActionTaken)api.send('copy-selection-image',cropData())}

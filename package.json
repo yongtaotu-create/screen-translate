@@ -1,15 +1,15 @@
 {
   "name": "screen-translate",
-  "version": "1.18.1",
+  "version": "2.0.0",
   "private": true,
-  "description": "Windows screenshot OCR and translation",
+  "description": "Windows screenshot OCR and translation powered by PaddleOCR (PP-OCRv4)",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win portable"
   },
   "dependencies": {
-    "tesseract.js": "^6.0.1"
+    "@gutenye/ocr-node": "^1.4.9"
   },
   "devDependencies": {
     "electron": "^38.0.0",
@@ -24,8 +24,23 @@
       "zh-CN"
     ],
     "compression": "maximum",
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node",
+      "**/*.dll",
+      "**/node_modules/onnxruntime-node/**",
+      "**/node_modules/sharp/**",
+      "**/node_modules/@img/**"
+    ],
+    "extraResources": [
+      {
+        "from": "assets/ocr-models",
+        "to": "ocr-models"
+      }
+    ],
     "files": [
       "main.js",
+      "ocr-engine.js",
       "ocr-regions.js",
       "translation.js",
       "preload.js",
@@ -33,11 +48,13 @@
       "result.html",
       "assets/**/*",
       "package.json",
-      "!**/node_modules/tesseract.js-core/tesseract-core-lstm.js",
-      "!**/node_modules/tesseract.js-core/tesseract-core-lstm.wasm*",
-      "!**/node_modules/tesseract.js-core/tesseract-core-simd-lstm.js",
-      "!**/node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm*",
-      "!assets/icon-source.jpg"
+      "!assets/icon-source.jpg",
+      "!assets/ocr-models/**",
+      "!assets/tessdata/**",
+      "!**/node_modules/@gutenye/ocr-models/assets/**",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
     ],
     "win": {
       "target": "portable",

@@ -3,8 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
-const { translate, detectDirection } = require('./translation');
+const { translate, translateBatch, detectDirection } = require('./translation');
 const { collectRegions } = require('./ocr-regions');
+const { PaddleOcrEngine } = require('./ocr-engine');
 
 const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) app.quit();
@@ -15,14 +16,13 @@ let hotkey = DEFAULT_HOTKEY;
 let overlays = [];
 let resultWindow;
 let tray;
-let workerPromise;
-let workerIdleTimer;
-let workerReleasePromise;
 let busy = false;
 let capturePending = false;
 let recognizing = false;
 let activeJobId = 0;
-let translationSettings = { provider: 'mymemory', apiKey: '', cs2Mode: true };
+let translationSettings = { provider: 'google-free', apiKey: '', cs2Mode: true, providerExplicit: false };
+
+const ocrEngine = new PaddleOcrEngine(__dirname);
 
 function settingsPath() { return path.join(app.getPath('userData'), 'settings.json'); }
 function recordFailure(stage, error) {
@@ -63,7 +63,6 @@ function asset(name) { return path.join(__dirname, 'assets', name); }
 function closeOverlays() {
   activeJobId++;
   busy = false;
-  if (recognizing) resetOcrWorker();
   recognizing = false;
   const windows = overlays;
   overlays = [];
@@ -104,49 +103,48 @@ async function capture() {
   capturePending = true;
   // Capture the actual desktop, including this app's window when it is visible.
   try {
-  const displays = screen.getAllDisplays();
-  const cursor = screen.getCursorScreenPoint();
-  const maxWidth = Math.max(...displays.map(d => Math.round(d.bounds.width * d.scaleFactor)));
-  const maxHeight = Math.max(...displays.map(d => Math.round(d.bounds.height * d.scaleFactor)));
-  const sources = await withTimeout(desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: maxWidth, height: maxHeight } }), 15000, '获取游戏画面超时，请重试');
-  let focusWindow;
-  for (const [index, display] of displays.entries()) {
-    const source = sources.find(s => s.display_id === String(display.id)) || (sources.length === displays.length ? sources[index] : undefined);
-    if (!source || source.thumbnail.isEmpty()) continue;
-    const win = new BrowserWindow({
-      x: display.bounds.x, y: display.bounds.y,
-      width: display.bounds.width, height: display.bounds.height,
-      frame: false, transparent: false, alwaysOnTop: true, skipTaskbar: true,
-      fullscreenable: false, show: false,
-      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
-    });
-    win.setMenuBarVisibility(false);
-    win.setAlwaysOnTop(true, 'screen-saver');
-    win.on('closed', () => {
-      overlays = overlays.filter(item => item !== win);
-      if (!overlays.length && busy) {
-        activeJobId++;
-        busy = false;
-        if (recognizing) resetOcrWorker();
-        recognizing = false;
-      }
-    });
-    win.webContents.on('render-process-gone', () => { if (!win.isDestroyed()) win.close(); });
-    overlays.push(win);
-    await loadOverlay(win);
-    win.webContents.send('screen', { image: source.thumbnail.toDataURL(), displayId: display.id, mode: 'translate' });
-    win.show();
-    if (cursor.x >= display.bounds.x && cursor.x < display.bounds.x + display.bounds.width && cursor.y >= display.bounds.y && cursor.y < display.bounds.y + display.bounds.height) focusWindow = win;
-  }
-  if (focusWindow || overlays.length) {
-    const win = focusWindow || overlays[0];
-    win.moveTop();
-    win.focus();
-  }
-  if (!overlays.length) {
-    closeOverlays();
-    dialog.showErrorBox('截屏失败', '无法获取屏幕画面。请检查系统的屏幕录制权限。');
-  }
+    const displays = screen.getAllDisplays();
+    const cursor = screen.getCursorScreenPoint();
+    const maxWidth = Math.max(...displays.map(d => Math.round(d.bounds.width * d.scaleFactor)));
+    const maxHeight = Math.max(...displays.map(d => Math.round(d.bounds.height * d.scaleFactor)));
+    const sources = await withTimeout(desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: maxWidth, height: maxHeight } }), 15000, '获取屏幕画面超时，请重试');
+    let focusWindow;
+    for (const [index, display] of displays.entries()) {
+      const source = sources.find(s => s.display_id === String(display.id)) || (sources.length === displays.length ? sources[index] : undefined);
+      if (!source || source.thumbnail.isEmpty()) continue;
+      const win = new BrowserWindow({
+        x: display.bounds.x, y: display.bounds.y,
+        width: display.bounds.width, height: display.bounds.height,
+        frame: false, transparent: false, alwaysOnTop: true, skipTaskbar: true,
+        fullscreenable: false, show: false,
+        webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
+      });
+      win.setMenuBarVisibility(false);
+      win.setAlwaysOnTop(true, 'screen-saver');
+      win.on('closed', () => {
+        overlays = overlays.filter(item => item !== win);
+        if (!overlays.length && busy) {
+          activeJobId++;
+          busy = false;
+          recognizing = false;
+        }
+      });
+      win.webContents.on('render-process-gone', () => { if (!win.isDestroyed()) win.close(); });
+      overlays.push(win);
+      await loadOverlay(win);
+      win.webContents.send('screen', { image: source.thumbnail.toDataURL(), displayId: display.id, mode: 'translate' });
+      win.show();
+      if (cursor.x >= display.bounds.x && cursor.x < display.bounds.x + display.bounds.width && cursor.y >= display.bounds.y && cursor.y < display.bounds.y + display.bounds.height) focusWindow = win;
+    }
+    if (focusWindow || overlays.length) {
+      const win = focusWindow || overlays[0];
+      win.moveTop();
+      win.focus();
+    }
+    if (!overlays.length) {
+      closeOverlays();
+      dialog.showErrorBox('截屏失败', '无法获取屏幕画面。请检查系统的屏幕录制权限。');
+    }
   } catch (error) { recordFailure('capture', error); closeOverlays(); throw error; }
   finally { capturePending = false; }
 }
@@ -164,29 +162,6 @@ function showResult() {
   resultWindow.focus();
 }
 
-function ocrWorker() {
-  if (workerIdleTimer) { clearTimeout(workerIdleTimer); workerIdleTimer = undefined; }
-  if (!workerPromise) {
-    workerPromise = Promise.resolve(workerReleasePromise).then(() => {
-      const { createWorker } = require('tesseract.js');
-      return createWorker('chi_sim+eng', 1, {
-        langPath: asset('tessdata'),
-        gzip: false,
-        cacheMethod: 'none'
-      });
-    }).catch(error => { workerPromise = undefined; throw error; });
-  }
-  return workerPromise;
-}
-
-function resetOcrWorker() {
-  if (workerIdleTimer) { clearTimeout(workerIdleTimer); workerIdleTimer = undefined; }
-  const stale = workerPromise;
-  workerPromise = undefined;
-  workerReleasePromise = undefined;
-  if (stale) stale.then(worker => worker.terminate()).catch(error => console.warn('重启识字线程失败：', error));
-}
-
 function withTimeout(promise, ms, message) {
   let timer;
   return Promise.race([
@@ -195,70 +170,44 @@ function withTimeout(promise, ms, message) {
   ]).finally(() => clearTimeout(timer));
 }
 
-function releaseIdleWorker() {
-  if (workerIdleTimer) clearTimeout(workerIdleTimer);
-  workerIdleTimer = setTimeout(() => {
-    workerIdleTimer = undefined;
-    const idleWorker = workerPromise;
-    workerPromise = undefined;
-    if (idleWorker) workerReleasePromise = idleWorker.then(worker => worker.terminate()).catch(error => console.warn('释放识字线程失败：', error)).finally(() => { workerReleasePromise = undefined; });
-  }, 30000);
-  workerIdleTimer.unref?.();
-}
-
 ipcMain.on('cancel-selection', closeOverlays);
 ipcMain.on('selection', async (event, payload) => {
   if (busy) return;
   const selectedWindow = BrowserWindow.fromWebContents(event.sender);
   if (!selectedWindow || !overlays.includes(selectedWindow)) return;
+  if (payload?.mode === 'screenshot') return;
   busy = true;
   const jobId = ++activeJobId;
   for (const win of overlays) if (win !== selectedWindow && !win.isDestroyed()) win.close();
   overlays = [selectedWindow];
   sendToOverlay(selectedWindow, 'status', '正在识别文字…');
   try {
-    const image = Buffer.from(payload.image.split(',')[1], 'base64');
+    // 优先使用未放大的原始选区，ocrEngine 内部会自动做最优缩放、补边并精确映射回原图坐标
+    const sourceDataUrl = typeof payload.originalImage === 'string' ? payload.originalImage : payload.image;
+    const image = Buffer.from(sourceDataUrl.split(',')[1], 'base64');
     recognizing = true;
-    const worker = await withTimeout(ocrWorker(), 25000, '识字引擎启动超时，请重试');
-    let ocrScale = payload.ocrScale === 2 ? 2 : 1;
-    let { data } = await withTimeout(worker.recognize(image, {}, { text: true, blocks: true }), 25000, '识字超时，请重新截取较小区域');
-    if (jobId !== activeJobId || selectedWindow.isDestroyed()) return;
-    if ((!data.text.trim() || data.confidence < 45) && ocrScale === 2 && typeof payload.originalImage === 'string') {
-      sendToOverlay(selectedWindow, 'status', '文字较模糊，正在再次识别…');
-      const originalImage = Buffer.from(payload.originalImage.split(',')[1], 'base64');
-      const retry = await withTimeout(worker.recognize(originalImage, {}, { text: true, blocks: true }), 20000, '再次识字超时，请重试');
-      if (retry.data.text.trim() && (retry.data.confidence > data.confidence || !data.text.trim())) {
-        data = retry.data;
-        ocrScale = 1;
-      }
-    }
+    const data = await withTimeout(ocrEngine.recognize(image), 25000, '识字超时，请重新截取较小区域');
     recognizing = false;
     if (jobId !== activeJobId || selectedWindow.isDestroyed()) return;
-    const original = data.text.trim();
+    const original = (data.text || '').trim();
     sendToOverlay(selectedWindow, 'original', original);
     if (!original) {
       sendToOverlay(selectedWindow, 'error', '未识别到文字。请扩大选区或选择更清晰的画面。');
       return;
     }
     sendToOverlay(selectedWindow, 'status', '正在翻译…');
-    const regions = collectRegions(data, ocrScale);
+    const regions = collectRegions(data, 1, 24);
     let translated;
     if (!regions.length) {
       translated = await translate(original, translationSettings);
     } else {
-      const settings = { ...translationSettings };
-      const results = new Array(regions.length);
-      let next = 0, completed = 0;
-      const translateNext = async () => {
-        while (jobId === activeJobId && next < regions.length) {
-          const index = next++;
-          try { results[index] = await translate(regions[index].text, settings); }
-          catch (error) { results[index] = { error }; }
-          completed++;
-          sendToOverlay(selectedWindow, 'status', `正在翻译 ${completed}/${regions.length}…`);
+      const settings = { ...translationSettings, direction: detectDirection(original) };
+      const textsToTranslate = regions.map(r => r.translateText || r.text);
+      const results = await translateBatch(textsToTranslate, settings, (done, total) => {
+        if (jobId === activeJobId && !selectedWindow.isDestroyed()) {
+          sendToOverlay(selectedWindow, 'status', `正在翻译 ${done}/${total}…`);
         }
-      };
-      await Promise.all(Array.from({ length: Math.min(2, regions.length) }, () => translateNext()));
+      });
       if (jobId !== activeJobId || selectedWindow.isDestroyed()) return;
       const succeeded = results.filter(result => result?.text);
       if (!succeeded.length) throw results.find(result => result?.error)?.error || new Error('翻译服务没有返回结果');
@@ -267,7 +216,10 @@ ipcMain.on('selection', async (event, payload) => {
         ...detectDirection(original),
         text: regions.map((region, index) => results[index]?.text || `【未翻译】${region.text}`).join('\n'),
         lines: regions.map((region, index) => ({
-          bbox: region.bbox, sourceText: region.text,
+          bbox: region.bbox,
+          lineHeight: region.lineHeight,
+          lineCount: region.lineCount,
+          sourceText: region.text,
           text: results[index]?.text || '未翻译 · 可在文字详情中重试'
         })),
         failed
@@ -279,17 +231,18 @@ ipcMain.on('selection', async (event, payload) => {
   } catch (error) {
     if (jobId === activeJobId) {
       recordFailure(recognizing ? 'ocr' : 'translation', error);
-      if (recognizing) resetOcrWorker();
+      if (recognizing) ocrEngine.reset();
       sendToOverlay(selectedWindow, 'error', error.message || String(error));
     }
   } finally {
     if (jobId === activeJobId) {
       recognizing = false;
       busy = false;
-      if (workerPromise) releaseIdleWorker();
+      ocrEngine.scheduleIdleRelease(60000);
     }
   }
 });
+
 function copySelectedImage(dataUrl) {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 100_000_000) throw new Error('截图数据无效或过大');
   const image = nativeImage.createFromDataURL(dataUrl);
@@ -312,9 +265,14 @@ ipcMain.handle('set-cs2-mode', (_event, enabled) => {
   catch (error) { translationSettings.cs2Mode = previous; return { ok: false, error: `保存失败：${error.message}` }; }
 });
 ipcMain.handle('set-translation-settings', (_event, value) => {
-  if (!['mymemory', 'google'].includes(value?.provider)) return { ok: false, error: '无效的翻译服务' };
+  if (!['google-free', 'mymemory', 'google'].includes(value?.provider)) return { ok: false, error: '无效的翻译服务' };
   const previous = translationSettings;
-  translationSettings = { provider: value.provider, apiKey: typeof value.apiKey === 'string' && value.apiKey.trim() ? value.apiKey.trim() : previous.apiKey, cs2Mode: value.cs2Mode === true };
+  translationSettings = {
+    provider: value.provider,
+    apiKey: typeof value.apiKey === 'string' && value.apiKey.trim() ? value.apiKey.trim() : previous.apiKey,
+    cs2Mode: value.cs2Mode === true,
+    providerExplicit: true
+  };
   if (translationSettings.provider === 'google' && !translationSettings.apiKey) { translationSettings = previous; return { ok: false, error: '请填写 Google Cloud Translation API Key' }; }
   try { saveSettings(); return { ok: true }; }
   catch (error) { translationSettings = previous; return { ok: false, error: `保存失败：${error.message}` }; }
@@ -363,7 +321,15 @@ app.whenReady().then(() => {
   try {
     const saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
     if (validHotkey(saved.hotkey)) hotkey = saved.hotkey;
-    if (['mymemory', 'google'].includes(saved.provider)) translationSettings.provider = saved.provider;
+    if (['google-free', 'mymemory', 'google'].includes(saved.provider)) {
+      // 从旧版默认 mymemory 平滑升级到更准更快的 google-free（保留用户手动选择）
+      if (saved.provider === 'mymemory' && !saved.providerExplicit) {
+        translationSettings.provider = 'google-free';
+      } else {
+        translationSettings.provider = saved.provider;
+        translationSettings.providerExplicit = !!saved.providerExplicit;
+      }
+    }
     if (typeof saved.apiKey === 'string') translationSettings.apiKey = saved.apiKey;
     if (typeof saved.cs2Mode === 'boolean') translationSettings.cs2Mode = saved.cs2Mode;
   } catch (_) {}
@@ -377,4 +343,4 @@ app.whenReady().then(() => {
   showResult();
 });
 app.on('window-all-closed', () => {});
-app.on('will-quit', () => { globalShortcut.unregisterAll(); if (workerIdleTimer) clearTimeout(workerIdleTimer); if (workerPromise) workerPromise.then(w => w.terminate()).catch(() => {}); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); ocrEngine.reset(); });

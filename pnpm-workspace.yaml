@@ -2,3 +2,5 @@ allowBuilds:
   electron: true
   electron-winstaller: false
   tesseract.js: true
+  onnxruntime-node: true
+  sharp: true

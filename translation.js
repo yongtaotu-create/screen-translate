@@ -57,69 +57,242 @@ async function fetchTranslation(url, options) {
   }
 }
 
-async function translateUncached(text, options = {}) {
-  if (!text.trim()) return { text: '', ...detectDirection(text) };
-  const direction = detectDirection(text);
-  if (options.cs2Mode) {
-    const lines = text.split(/\r?\n/);
-    const matched = lines.map(line => lookupCs2Callout(line, direction));
-    if (matched.some(value => value !== null)) {
-      const translated = [];
-      for (let i = 0; i < lines.length; i++) {
-        translated.push(matched[i] ?? (lines[i].trim() ? (await translate(lines[i], { ...options, cs2Mode: false })).text : lines[i]));
-      }
-      return { text: translated.join('\n'), ...direction };
-    }
-  }
+function splitChunks(text, maxBytes) {
   const chunks = [];
   let chunk = '';
   for (const char of text) {
-    if (Buffer.byteLength(chunk + char, 'utf8') > 450) {
+    if (Buffer.byteLength(chunk + char, 'utf8') > maxBytes) {
       chunks.push(chunk);
       chunk = '';
     }
     chunk += char;
   }
   if (chunk) chunks.push(chunk);
+  return chunks;
+}
+
+async function translateGoogleFreePart(part, direction) {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(direction.source)}&tl=${encodeURIComponent(direction.target)}&dt=t`;
+  const response = await fetchTranslation(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+    body: new URLSearchParams({ q: part }).toString(),
+    signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw new Error(`Google 翻译返回 ${response.status}`);
+  const data = await response.json();
+  if (!Array.isArray(data?.[0])) throw new Error('Google 翻译未返回有效结果');
+  const translated = data[0].map(segment => (Array.isArray(segment) && typeof segment[0] === 'string' ? segment[0] : '')).join('');
+  if (!translated.trim()) throw new Error('Google 翻译返回空结果');
+  return decodeTranslation(translated);
+}
+
+async function translateMyMemoryPart(part, direction) {
+  const url = new URL('https://api.mymemory.translated.net/get');
+  url.search = new URLSearchParams({ q: part, langpair: `${direction.source}|${direction.target}` }).toString();
+  const response = await fetchTranslation(url, { signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error(`翻译服务返回 ${response.status}`);
+  const data = await response.json();
+  if (data.responseStatus !== 200 || !data.responseData?.translatedText) {
+    throw new Error(data.responseDetails || '翻译服务暂时不可用');
+  }
+  return decodeTranslation(data.responseData.translatedText);
+}
+
+async function translateGoogleCloudPart(part, direction, apiKey) {
+  if (!apiKey) throw new Error('请先设置 Google Cloud Translation API Key');
+  const response = await fetchTranslation('https://translation.googleapis.com/language/translate/v2', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+    body: JSON.stringify({ q: part, source: direction.source, target: direction.target, format: 'text' }),
+    signal: AbortSignal.timeout(12000)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error?.message || `谷歌翻译返回 ${response.status}`);
+  const value = data.data?.translations?.[0]?.translatedText;
+  if (!value) throw new Error('谷歌翻译未返回结果');
+  return decodeTranslation(value);
+}
+
+async function translateUncached(text, options = {}) {
+  if (!text.trim()) return { text: '', ...detectDirection(text) };
+  const direction = options.direction || detectDirection(text);
+  const provider = options.provider || 'google-free';
+  if (options.cs2Mode) {
+    const lines = text.split(/\r?\n/);
+    const matched = lines.map(line => lookupCs2Callout(line, direction));
+    if (matched.some(value => value !== null)) {
+      const translated = [];
+      for (let i = 0; i < lines.length; i++) {
+        translated.push(matched[i] ?? (lines[i].trim() ? (await translate(lines[i], { ...options, cs2Mode: false, direction })).text : lines[i]));
+      }
+      return { text: translated.join('\n'), ...direction };
+    }
+  }
+  const maxBytes = provider === 'mymemory' ? 450 : 2800;
+  const chunks = splitChunks(text, maxBytes);
   const result = [];
   for (const part of chunks) {
-    if (options.provider === 'google') {
-      if (!options.apiKey) throw new Error('请先设置 Google Cloud Translation API Key');
-      const response = await fetchTranslation('https://translation.googleapis.com/language/translate/v2', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-goog-api-key': options.apiKey },
-        body: JSON.stringify({ q: part, source: direction.source, target: direction.target, format: 'text' }),
-        signal: AbortSignal.timeout(12000)
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error?.message || `谷歌翻译返回 ${response.status}`);
-      const value = data.data?.translations?.[0]?.translatedText;
-      if (!value) throw new Error('谷歌翻译未返回结果');
-      result.push(decodeTranslation(value));
+    if (provider === 'google') {
+      result.push(await translateGoogleCloudPart(part, direction, options.apiKey));
       continue;
     }
-    const url = new URL('https://api.mymemory.translated.net/get');
-    url.search = new URLSearchParams({ q: part, langpair: `${direction.source}|${direction.target}` }).toString();
-    const response = await fetchTranslation(url, { signal: AbortSignal.timeout(12000) });
-    if (!response.ok) throw new Error(`翻译服务返回 ${response.status}`);
-    const data = await response.json();
-    if (data.responseStatus !== 200 || !data.responseData?.translatedText) {
-      throw new Error(data.responseDetails || '翻译服务暂时不可用');
+    if (provider === 'mymemory') {
+      result.push(await translateMyMemoryPart(part, direction));
+      continue;
     }
-    result.push(decodeTranslation(data.responseData.translatedText));
+    // 默认 google-free，失败时自动降级到 MyMemory 兜底
+    try {
+      result.push(await translateGoogleFreePart(part, direction));
+    } catch (primaryError) {
+      if (options.allowFallback === false) throw primaryError;
+      try {
+        const fallbackParts = splitChunks(part, 450);
+        const fallbackRes = [];
+        for (const sub of fallbackParts) fallbackRes.push(await translateMyMemoryPart(sub, direction));
+        result.push(fallbackRes.join(''));
+      } catch (_) {
+        throw primaryError;
+      }
+    }
   }
   return { text: result.join(''), ...direction };
 }
 
+function cacheKey(text, options) {
+  const provider = options.provider || 'google-free';
+  if (provider === 'google') return null;
+  const dir = options.direction ? `${options.direction.source}>${options.direction.target}` : '';
+  return `${provider}\u0000${options.cs2Mode === true}\u0000${dir}\u0000${text}`;
+}
+
+function setCache(key, value) {
+  if (!key || !value?.text) return;
+  if (translationCache.size >= 200) translationCache.delete(translationCache.keys().next().value);
+  translationCache.set(key, { ...value });
+}
+
 async function translate(text, options = {}) {
-  const key = options.provider === 'google' ? null : `${options.cs2Mode === true}\u0000${text}`;
+  const key = cacheKey(text, options);
   if (key && translationCache.has(key)) return { ...translationCache.get(key) };
   const value = await translateUncached(text, options);
-  if (key && value.text) {
-    if (translationCache.size >= 100) translationCache.delete(translationCache.keys().next().value);
-    translationCache.set(key, { ...value });
-  }
+  setCache(key, value);
   return value;
 }
 
-module.exports = { detectDirection, translate };
+// 批量翻译多个文本区域：Google 免费通道下自动合并打包成单次请求，失败自动降级并发单条翻译
+async function translateBatch(texts, options = {}, onProgress) {
+  const provider = options.provider || 'google-free';
+  const results = new Array(texts.length);
+  const pendingIndices = [];
+  let completed = 0;
+
+  for (let i = 0; i < texts.length; i++) {
+    const raw = texts[i];
+    if (!raw || !raw.trim()) {
+      results[i] = { text: '', ...detectDirection('') };
+      completed++;
+      continue;
+    }
+    const direction = options.direction || detectDirection(raw);
+    // 先查缓存
+    const key = cacheKey(raw, { ...options, direction });
+    if (key && translationCache.has(key)) {
+      results[i] = { ...translationCache.get(key) };
+      completed++;
+      continue;
+    }
+    // 再查单行 CS2 术语表（命中直接秒出，不发网络请求）
+    if (options.cs2Mode && !raw.includes('\n')) {
+      const hit = lookupCs2Callout(raw, direction);
+      if (hit) {
+        results[i] = { text: hit, ...direction };
+        setCache(key, results[i]);
+        completed++;
+        continue;
+      }
+    }
+    pendingIndices.push(i);
+  }
+  if (onProgress && completed > 0) onProgress(completed, texts.length);
+
+  // 对 google-free 按同方向分批打包翻译，一次请求翻完一整页
+  if (provider === 'google-free' && pendingIndices.length > 1) {
+    const byDir = new Map();
+    for (const idx of pendingIndices) {
+      const dir = options.direction || detectDirection(texts[idx]);
+      const dirKey = `${dir.source}>${dir.target}`;
+      if (!byDir.has(dirKey)) byDir.set(dirKey, { dir, indices: [] });
+      byDir.get(dirKey).indices.push(idx);
+    }
+
+    const remaining = [];
+    for (const { dir, indices } of byDir.values()) {
+      // 按字节切分批次，每批不超过 2400 字节
+      let batch = [];
+      let batchBytes = 0;
+      const batches = [];
+      for (const idx of indices) {
+        const len = Buffer.byteLength(texts[idx], 'utf8') + 20;
+        if (batch.length && batchBytes + len > 2400) {
+          batches.push(batch);
+          batch = [];
+          batchBytes = 0;
+        }
+        batch.push(idx);
+        batchBytes += len;
+      }
+      if (batch.length) batches.push(batch);
+
+      for (const group of batches) {
+        if (group.length === 1) {
+          remaining.push(group[0]);
+          continue;
+        }
+        // 使用不容易被翻译改写的数字编号分隔行
+        const sep = '\n@@@\n';
+        const combined = group.map(idx => texts[idx].replace(/\r?\n/g, ' ')).join(sep);
+        try {
+          const translatedCombined = await translateGoogleFreePart(combined, dir);
+          const parts = translatedCombined.split(/\s*@+\s*/);
+          if (parts.length === group.length && parts.every(p => p.trim().length > 0)) {
+            for (let k = 0; k < group.length; k++) {
+              const idx = group[k];
+              const res = { text: parts[k].trim(), ...dir };
+              results[idx] = res;
+              setCache(cacheKey(texts[idx], { ...options, direction: dir }), res);
+              completed++;
+            }
+            if (onProgress) onProgress(completed, texts.length);
+          } else {
+            remaining.push(...group);
+          }
+        } catch (_) {
+          remaining.push(...group);
+        }
+      }
+    }
+    pendingIndices.length = 0;
+    pendingIndices.push(...remaining);
+  }
+
+  // 剩余项使用并发单条翻译（最多 4 并发）
+  let cursor = 0;
+  const concurrency = Math.min(provider === 'mymemory' ? 2 : 4, pendingIndices.length);
+  const worker = async () => {
+    while (cursor < pendingIndices.length) {
+      const idx = pendingIndices[cursor++];
+      try {
+        results[idx] = await translate(texts[idx], options);
+      } catch (error) {
+        results[idx] = { error };
+      }
+      completed++;
+      if (onProgress) onProgress(completed, texts.length);
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return results;
+}
+
+module.exports = { detectDirection, translate, translateBatch };
