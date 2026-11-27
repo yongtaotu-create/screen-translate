@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    :root{font-family:system-ui,'Microsoft YaHei',sans-serif;color:#eaf1fb;background:#101722}
+    *{box-sizing:border-box}body{margin:0;padding:22px;min-width:380px}
+    header,.actions,.label,.shortcut-row{display:flex;align-items:center;gap:8px}
+    header,.label{justify-content:space-between}header{margin-bottom:8px}
+    h1{font-size:21px;margin:0}button{border:0;border-radius:8px;background:#2587ea;color:white;padding:9px 13px;cursor:pointer;font:inherit}
+    button:hover{background:#4b9df0}button:disabled{opacity:.55;cursor:default}
+    .secondary{background:#27384e}.secondary:hover{background:#36506e}
+    .shortcut-row{color:#98b5d4;font-size:13px;margin-bottom:14px}.shortcut-row button{padding:4px 9px;font-size:12px}
+    .status{color:#98b5d4;font-size:13px;margin:0 0 17px}.section{margin:15px 0}
+    .label{margin-bottom:7px;color:#afc6dd;font-size:14px}
+    textarea{display:block;resize:vertical;width:100%;min-height:142px;border:1px solid #34465b;border-radius:9px;background:#172331;color:#f1f6fc;padding:12px;font:15px/1.55 system-ui,'Microsoft YaHei',sans-serif}
+    textarea:focus{outline:2px solid #2587ea}.note{color:#829ab4;font-size:12px;line-height:1.5;margin-top:16px}
+    dialog{width:min(420px,calc(100vw - 32px));border:1px solid #34465b;border-radius:12px;background:#172331;color:#eaf1fb;padding:22px;box-shadow:0 18px 60px #0008}
+    dialog::backdrop{background:#0009}dialog h2{margin:0 0 12px;font-size:18px}dialog p{font-size:13px;color:#afc6dd;line-height:1.5}
+    #hotkeyInput,#googleKey,select{width:100%;border:1px solid #4b6681;border-radius:8px;background:#101722;color:white;padding:10px;font:14px system-ui}
+    #hotkeyInput{text-align:center;cursor:pointer}
+    .option-row{display:flex;align-items:center;gap:8px;margin:14px 0;color:#d5e5f5;font-size:14px}.option-row input{width:16px;height:16px}
+    #hotkeyInput:focus{outline:2px solid #2587ea}.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}.error{color:#ff9f9f!important;min-height:18px}
+  </style>
+</head>
+<body>
+  <header><h1>截屏翻译</h1><div class="actions"><button id="capture">截屏翻译</button></div></header>
+  <div class="shortcut-row"><span>截屏快捷键：<strong id="hotkeyLabel">Ctrl + Shift + T</strong></span><button class="secondary" id="settings">修改</button></div>
+  <div class="shortcut-row"><span>翻译服务：<strong id="providerLabel">MyMemory</strong></span><button class="secondary" id="translationSettings">设置</button></div>
+  <div class="shortcut-row"><span>CS2 术语模式：<strong id="cs2Label">已开启</strong></span><button class="secondary" id="toggleCs2">关闭</button></div>
+  <p class="status" id="status">按快捷键，或点击上方按钮</p>
+  <div class="section"><div class="label"><span>识别文字</span><div class="actions"><button class="secondary" id="retranslate">重新翻译</button><button class="secondary" id="copyOriginal">复制</button></div></div><textarea id="original" placeholder="框选屏幕上的文字后，识别结果会显示在这里"></textarea></div>
+  <div class="section"><div class="label"><span id="translationLabel">翻译结果</span><button class="secondary" id="copyTranslated">复制</button></div><textarea id="translated" readonly placeholder="翻译结果会显示在这里"></textarea></div>
+  <p class="note">OCR 在本机完成。翻译时识别文字会发送至所选翻译服务，需要联网。Google Cloud Translation 需要自行配置 API Key，并可能产生费用。</p>
+  <dialog id="translationDialog"><h2>翻译设置</h2><p>选择翻译服务。Google Cloud Translation 需要在 Google Cloud 启用 API 并创建 API Key。</p><select id="provider"><option value="mymemory">MyMemory</option><option value="google">Google Cloud Translation</option></select><p>Google API Key（已保存时留空可继续使用）</p><input id="googleKey" type="password" autocomplete="off" placeholder="输入 API Key"><label class="option-row"><input id="cs2Mode" type="checkbox" checked>启用 CS2 常用术语翻译</label><p>常见报点和短指令优先按 CS2 语境翻译，其他内容继续使用所选服务。</p><p class="error" id="translationError"></p><div class="dialog-actions"><button class="secondary" id="cancelTranslation">取消</button><button id="saveTranslation">保存</button></div></dialog>
+  <dialog id="hotkeyDialog"><h2 id="hotkeyDialogTitle">设置截屏快捷键</h2><p>点击下方区域，直接按下新组合键。需包含 Ctrl、Alt、Shift 或 Win，并加一个字母、数字或 F1–F12。</p><input id="hotkeyInput" readonly placeholder="点击后按快捷键"><p class="error" id="hotkeyError"></p><div class="dialog-actions"><button class="secondary" id="cancelHotkey">取消</button><button id="saveHotkey" disabled>保存</button></div></dialog>
+  <script>
+    const $=id=>document.getElementById(id);
+    let pendingHotkey='',cs2Enabled=true;
+    function label(value){return value.replaceAll('+',' + ').replace('Control','Ctrl').replace('Super','Win')}
+    api.invoke('get-hotkey').then(data=>$('hotkeyLabel').textContent=data.label);
+    function showCs2Mode(enabled){cs2Enabled=enabled;$('cs2Mode').checked=enabled;$('cs2Label').textContent=enabled?'已开启':'已关闭';$('toggleCs2').textContent=enabled?'关闭':'开启'}
+    api.invoke('get-translation-settings').then(data=>{$('providerLabel').textContent=data.provider==='google'?'Google Cloud Translation':'MyMemory';$('provider').value=data.provider;$('googleKey').placeholder=data.hasApiKey?'已保存 API Key；留空保持原值':'输入 API Key';showCs2Mode(data.cs2Mode)});
+    $('toggleCs2').onclick=async()=>{const next=!cs2Enabled;const result=await api.invoke('set-cs2-mode',next);if(result.ok){showCs2Mode(next);$('status').textContent=`CS2 术语模式已${next?'开启':'关闭'}`}else $('status').textContent=result.error};
+    $('translationSettings').onclick=()=>{$('cs2Mode').checked=cs2Enabled;$('translationError').textContent='';$('translationDialog').showModal()};
+    $('cancelTranslation').onclick=()=>{$('cs2Mode').checked=cs2Enabled;$('translationDialog').close()};
+    $('saveTranslation').onclick=async()=>{const result=await api.invoke('set-translation-settings',{provider:$('provider').value,apiKey:$('googleKey').value,cs2Mode:$('cs2Mode').checked});if(!result.ok){$('translationError').textContent=result.error;return}$('providerLabel').textContent=$('provider').value==='google'?'Google Cloud Translation':'MyMemory';showCs2Mode($('cs2Mode').checked);$('googleKey').value='';$('translationDialog').close()};
+    $('capture').onclick=()=>api.send('capture');
+    $('copyOriginal').onclick=()=>api.send('copy',$('original').value);
+    $('copyTranslated').onclick=()=>api.send('copy',$('translated').value);
+    function showTranslation(value){$('translated').value=value.text;$('translationLabel').textContent=value.label}
+    $('retranslate').onclick=async()=>{const text=$('original').value.trim();if(!text)return;$('status').textContent='正在翻译…';try{showTranslation(await api.invoke('translate-text',text));$('status').textContent='完成'}catch(e){$('status').textContent='翻译失败：'+e.message}};
+    function openHotkeyDialog(){pendingHotkey='';$('hotkeyInput').value='';$('hotkeyError').textContent='';$('saveHotkey').disabled=true;$('hotkeyDialog').showModal();$('hotkeyInput').focus()}
+    $('settings').onclick=openHotkeyDialog;
+    $('cancelHotkey').onclick=()=>$('hotkeyDialog').close();
+    $('hotkeyInput').addEventListener('keydown',e=>{
+      e.preventDefault();e.stopPropagation();
+      const key=e.code.startsWith('Key')?e.code.slice(3):e.code.startsWith('Digit')?e.code.slice(5):/^F(?:[1-9]|1[0-2])$/.test(e.code)?e.code:'';
+      const modifiers=[e.ctrlKey&&'Control',e.altKey&&'Alt',e.shiftKey&&'Shift',e.metaKey&&'Super'].filter(Boolean);
+      if(!key||!modifiers.length){$('hotkeyError').textContent='请按修饰键加字母、数字或 F1–F12。';return}
+      pendingHotkey=[...modifiers,key].join('+');$('hotkeyInput').value=label(pendingHotkey);$('hotkeyError').textContent='';$('saveHotkey').disabled=false;
+    });
+    $('saveHotkey').onclick=async()=>{
+      $('saveHotkey').disabled=true;
+      try{const result=await api.invoke('set-hotkey',pendingHotkey);if(!result.ok){$('hotkeyError').textContent=result.error;$('saveHotkey').disabled=false;return}$('hotkeyLabel').textContent=result.label;$('hotkeyDialog').close();$('status').textContent=`快捷键已设置为 ${result.label}`}
+      catch(e){$('hotkeyError').textContent=e.message;$('saveHotkey').disabled=false}
+    };
+    api.on('status',s=>{$('status').textContent=s;if(s==='正在识别文字…'){$('original').value='';$('translated').value=''}});
+    api.on('original',s=>$('original').value=s);api.on('translated',showTranslation);api.on('error',s=>$('status').textContent='失败：'+s);
+  </script>
+</body>
+</html>

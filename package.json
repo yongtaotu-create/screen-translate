@@ -1,0 +1,47 @@
+{
+  "name": "screen-translate",
+  "version": "1.18.1",
+  "private": true,
+  "description": "Windows screenshot OCR and translation",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "tesseract.js": "^6.0.1"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.local.screentranslate",
+    "productName": "截屏翻译",
+    "electronDist": "node_modules/electron/dist",
+    "electronLanguages": [
+      "en-US",
+      "zh-CN"
+    ],
+    "compression": "maximum",
+    "files": [
+      "main.js",
+      "ocr-regions.js",
+      "translation.js",
+      "preload.js",
+      "overlay.html",
+      "result.html",
+      "assets/**/*",
+      "package.json",
+      "!**/node_modules/tesseract.js-core/tesseract-core-lstm.js",
+      "!**/node_modules/tesseract.js-core/tesseract-core-lstm.wasm*",
+      "!**/node_modules/tesseract.js-core/tesseract-core-simd-lstm.js",
+      "!**/node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm*",
+      "!assets/icon-source.jpg"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "assets/app.ico"
+    }
+  }
+}
