@@ -1,3 +1,6 @@
+const initialGlobalFetch = globalThis.fetch;
+let googleFreeBlockedUntil = 0;
+
 function detectDirection(text) {
   const chinese = (text.match(/\p{Script=Han}/gu) || []).length;
   const english = (text.match(/[A-Za-z]/g) || []).length;
@@ -31,6 +34,18 @@ const ZH_TO_EN = new Map();
 for (const [en, zh] of CS2_TERMS) if (!ZH_TO_EN.has(zh.toLowerCase())) ZH_TO_EN.set(zh.toLowerCase(), en);
 const translationCache = new Map();
 
+function resetCircuitBreaker() {
+  googleFreeBlockedUntil = 0;
+}
+
+function isGoogleFreeBlocked() {
+  return Date.now() < googleFreeBlockedUntil;
+}
+
+function tripGoogleFreeBreaker() {
+  googleFreeBlockedUntil = Date.now() + 180_000;
+}
+
 function lookupCs2Callout(line, direction) {
   const match = line.match(/^(\s*(?:[^\n:：]{1,24}[:：]\s*)?)(.*?)([.!?。！？…\s]*)$/u);
   if (!match) return null;
@@ -49,8 +64,21 @@ function decodeTranslation(value) {
   });
 }
 
+function resolveFetchImpl() {
+  // 测试中若替换了 globalThis.fetch，优先走测试 mock
+  if (globalThis.fetch !== initialGlobalFetch) return globalThis.fetch;
+  try {
+    const electron = require('electron');
+    if (electron?.app?.isReady?.() && typeof electron.net?.fetch === 'function') {
+      return electron.net.fetch.bind(electron.net);
+    }
+  } catch (_) {}
+  return globalThis.fetch;
+}
+
 async function fetchTranslation(url, options) {
-  try { return await fetch(url, options); }
+  const fetchImpl = resolveFetchImpl();
+  try { return await fetchImpl(url, options); }
   catch (error) {
     if (error.name === 'TimeoutError' || error.name === 'AbortError') throw new Error('翻译服务连接超时，请重试');
     throw error;
@@ -73,13 +101,24 @@ function splitChunks(text, maxBytes) {
 
 async function translateGoogleFreePart(part, direction) {
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(direction.source)}&tl=${encodeURIComponent(direction.target)}&dt=t`;
-  const response = await fetchTranslation(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-    body: new URLSearchParams({ q: part }).toString(),
-    signal: AbortSignal.timeout(12000)
-  });
-  if (!response.ok) throw new Error(`Google 翻译返回 ${response.status}`);
+  let response;
+  try {
+    response = await fetchTranslation(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body: new URLSearchParams({ q: part }).toString(),
+      signal: AbortSignal.timeout(5000)
+    });
+  } catch (error) {
+    tripGoogleFreeBreaker();
+    throw error;
+  }
+  if (response.status === 429 || response.status === 403 || !response.ok) {
+    if (response.status === 429 || response.status === 403 || response.status >= 500) {
+      tripGoogleFreeBreaker();
+    }
+    throw new Error(`Google 翻译返回 ${response.status}`);
+  }
   const data = await response.json();
   if (!Array.isArray(data?.[0])) throw new Error('Google 翻译未返回有效结果');
   const translated = data[0].map(segment => (Array.isArray(segment) && typeof segment[0] === 'string' ? segment[0] : '')).join('');
@@ -90,7 +129,7 @@ async function translateGoogleFreePart(part, direction) {
 async function translateMyMemoryPart(part, direction) {
   const url = new URL('https://api.mymemory.translated.net/get');
   url.search = new URLSearchParams({ q: part, langpair: `${direction.source}|${direction.target}` }).toString();
-  const response = await fetchTranslation(url, { signal: AbortSignal.timeout(12000) });
+  const response = await fetchTranslation(url, { signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error(`翻译服务返回 ${response.status}`);
   const data = await response.json();
   if (data.responseStatus !== 200 || !data.responseData?.translatedText) {
@@ -129,19 +168,22 @@ async function translateUncached(text, options = {}) {
       return { text: translated.join('\n'), ...direction };
     }
   }
-  const maxBytes = provider === 'mymemory' ? 450 : 2800;
+  const effectiveProvider = (provider === 'google-free' && isGoogleFreeBlocked() && options.allowFallback !== false)
+    ? 'mymemory'
+    : provider;
+  const maxBytes = effectiveProvider === 'mymemory' ? 450 : 2800;
   const chunks = splitChunks(text, maxBytes);
   const result = [];
   for (const part of chunks) {
-    if (provider === 'google') {
+    if (effectiveProvider === 'google') {
       result.push(await translateGoogleCloudPart(part, direction, options.apiKey));
       continue;
     }
-    if (provider === 'mymemory') {
+    if (effectiveProvider === 'mymemory') {
       result.push(await translateMyMemoryPart(part, direction));
       continue;
     }
-    // 默认 google-free，失败时自动降级到 MyMemory 兜底
+    // 默认 google-free，失败时触发熔断并自动降级到 MyMemory 兜底
     try {
       result.push(await translateGoogleFreePart(part, direction));
     } catch (primaryError) {
@@ -180,7 +222,34 @@ async function translate(text, options = {}) {
   return value;
 }
 
-// 批量翻译多个文本区域：Google 免费通道下自动合并打包成单次请求，失败自动降级并发单条翻译
+function groupByDirectionAndBytes(texts, indices, maxBatchBytes, sepBytes, options) {
+  const byDir = new Map();
+  for (const idx of indices) {
+    const dir = options.direction || detectDirection(texts[idx]);
+    const dirKey = `${dir.source}>${dir.target}`;
+    if (!byDir.has(dirKey)) byDir.set(dirKey, { dir, indices: [] });
+    byDir.get(dirKey).indices.push(idx);
+  }
+  const jobs = [];
+  for (const { dir, indices: dirIndices } of byDir.values()) {
+    let batch = [];
+    let batchBytes = 0;
+    for (const idx of dirIndices) {
+      const len = Buffer.byteLength(texts[idx], 'utf8') + sepBytes;
+      if (batch.length && batchBytes + len > maxBatchBytes) {
+        jobs.push({ dir, group: batch });
+        batch = [];
+        batchBytes = 0;
+      }
+      batch.push(idx);
+      batchBytes += len;
+    }
+    if (batch.length) jobs.push({ dir, group: batch });
+  }
+  return jobs;
+}
+
+// 批量翻译多个文本区域：Google 免费通道下打包单次请求，429/超时立即熔断切 MyMemory 小批量打包
 async function translateBatch(texts, options = {}, onProgress) {
   const provider = options.provider || 'google-free';
   const results = new Array(texts.length);
@@ -195,14 +264,12 @@ async function translateBatch(texts, options = {}, onProgress) {
       continue;
     }
     const direction = options.direction || detectDirection(raw);
-    // 先查缓存
     const key = cacheKey(raw, { ...options, direction });
     if (key && translationCache.has(key)) {
       results[i] = { ...translationCache.get(key) };
       completed++;
       continue;
     }
-    // 再查单行 CS2 术语表（命中直接秒出，不发网络请求）
     if (options.cs2Mode && !raw.includes('\n')) {
       const hit = lookupCs2Callout(raw, direction);
       if (hit) {
@@ -215,75 +282,68 @@ async function translateBatch(texts, options = {}, onProgress) {
     pendingIndices.push(i);
   }
   if (onProgress && completed > 0) onProgress(completed, texts.length);
+  if (!pendingIndices.length) return results;
 
-  // 对 google-free 按同方向分批打包翻译，一次请求翻完一整页
-  if (provider === 'google-free' && pendingIndices.length > 1) {
-    const byDir = new Map();
-    for (const idx of pendingIndices) {
-      const dir = options.direction || detectDirection(texts[idx]);
-      const dirKey = `${dir.source}>${dir.target}`;
-      if (!byDir.has(dirKey)) byDir.set(dirKey, { dir, indices: [] });
-      byDir.get(dirKey).indices.push(idx);
-    }
-
+  const sep = '\n@@@\n';
+  const runBatchPass = async (indices, activeProvider, maxBatchBytes) => {
     const remaining = [];
-    for (const { dir, indices } of byDir.values()) {
-      // 按字节切分批次，每批不超过 2400 字节
-      let batch = [];
-      let batchBytes = 0;
-      const batches = [];
-      for (const idx of indices) {
-        const len = Buffer.byteLength(texts[idx], 'utf8') + 20;
-        if (batch.length && batchBytes + len > 2400) {
-          batches.push(batch);
-          batch = [];
-          batchBytes = 0;
-        }
-        batch.push(idx);
-        batchBytes += len;
+    const jobs = groupByDirectionAndBytes(texts, indices, maxBatchBytes, 12, options);
+    for (const { dir, group } of jobs) {
+      if (group.length === 1) {
+        remaining.push(group[0]);
+        continue;
       }
-      if (batch.length) batches.push(batch);
-
-      for (const group of batches) {
-        if (group.length === 1) {
-          remaining.push(group[0]);
-          continue;
-        }
-        // 使用不容易被翻译改写的数字编号分隔行
-        const sep = '\n@@@\n';
-        const combined = group.map(idx => texts[idx].replace(/\r?\n/g, ' ')).join(sep);
-        try {
-          const translatedCombined = await translateGoogleFreePart(combined, dir);
-          const parts = translatedCombined.split(/\s*@+\s*/);
-          if (parts.length === group.length && parts.every(p => p.trim().length > 0)) {
-            for (let k = 0; k < group.length; k++) {
-              const idx = group[k];
-              const res = { text: parts[k].trim(), ...dir };
-              results[idx] = res;
-              setCache(cacheKey(texts[idx], { ...options, direction: dir }), res);
-              completed++;
-            }
-            if (onProgress) onProgress(completed, texts.length);
-          } else {
-            remaining.push(...group);
+      if (activeProvider === 'google-free' && isGoogleFreeBlocked()) {
+        remaining.push(...group);
+        continue;
+      }
+      const combined = group.map(idx => texts[idx].replace(/\r?\n/g, ' ')).join(sep);
+      try {
+        const translatedCombined = activeProvider === 'mymemory'
+          ? await translateMyMemoryPart(combined, dir)
+          : await translateGoogleFreePart(combined, dir);
+        const parts = translatedCombined.split(/\s*@+\s*/);
+        if (parts.length === group.length && parts.every(p => p.trim().length > 0)) {
+          for (let k = 0; k < group.length; k++) {
+            const idx = group[k];
+            const res = { text: parts[k].trim(), ...dir };
+            results[idx] = res;
+            setCache(cacheKey(texts[idx], { ...options, direction: dir }), res);
+            completed++;
           }
-        } catch (_) {
+          if (onProgress) onProgress(completed, texts.length);
+        } else {
           remaining.push(...group);
         }
+      } catch (_) {
+        remaining.push(...group);
       }
     }
-    pendingIndices.length = 0;
-    pendingIndices.push(...remaining);
+    return remaining;
+  };
+
+  let remaining = pendingIndices;
+  if (provider === 'google-free' && remaining.length > 1 && !isGoogleFreeBlocked()) {
+    remaining = await runBatchPass(remaining, 'google-free', 2400);
   }
 
-  // 剩余项使用并发单条翻译（最多 4 并发）
+  // 若用户选择 mymemory，或 google-free 刚刚触发了熔断，继续用 mymemory 做 380 字节小批量合并
+  const useMyMemoryBatch = provider === 'mymemory' || (provider === 'google-free' && isGoogleFreeBlocked() && options.allowFallback !== false);
+  if (useMyMemoryBatch && remaining.length > 1) {
+    remaining = await runBatchPass(remaining, 'mymemory', 380);
+  }
+
+  // 剩余单条并发翻译（最多 2 并发防止限流）
   let cursor = 0;
-  const concurrency = Math.min(provider === 'mymemory' ? 2 : 4, pendingIndices.length);
+  const effectiveSingleProvider = (provider === 'google-free' && isGoogleFreeBlocked() && options.allowFallback !== false)
+    ? 'mymemory'
+    : provider;
+  const concurrency = Math.min(effectiveSingleProvider === 'mymemory' ? 2 : 3, remaining.length);
   const worker = async () => {
-    while (cursor < pendingIndices.length) {
-      const idx = pendingIndices[cursor++];
+    while (cursor < remaining.length) {
+      const idx = remaining[cursor++];
       try {
-        results[idx] = await translate(texts[idx], options);
+        results[idx] = await translate(texts[idx], { ...options, provider: effectiveSingleProvider });
       } catch (error) {
         results[idx] = { error };
       }
@@ -295,4 +355,4 @@ async function translateBatch(texts, options = {}, onProgress) {
   return results;
 }
 
-module.exports = { detectDirection, translate, translateBatch };
+module.exports = { detectDirection, translate, translateBatch, resetCircuitBreaker };

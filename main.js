@@ -204,15 +204,23 @@ ipcMain.on('selection', async (event, payload) => {
     } else {
       const settings = { ...translationSettings, direction: detectDirection(original) };
       const textsToTranslate = regions.map(r => r.translateText || r.text);
-      const results = await translateBatch(textsToTranslate, settings, (done, total) => {
-        if (jobId === activeJobId && !selectedWindow.isDestroyed()) {
-          sendToOverlay(selectedWindow, 'status', `正在翻译 ${done}/${total}…`);
-        }
-      });
+      const results = await withTimeout(
+        translateBatch(textsToTranslate, settings, (done, total) => {
+          if (jobId === activeJobId && !selectedWindow.isDestroyed()) {
+            sendToOverlay(selectedWindow, 'status', `正在翻译 ${done}/${total}…`);
+          }
+        }),
+        25000,
+        '翻译服务响应超时，请稍后重试或切换翻译服务'
+      );
       if (jobId !== activeJobId || selectedWindow.isDestroyed()) return;
       const succeeded = results.filter(result => result?.text);
       if (!succeeded.length) throw results.find(result => result?.error)?.error || new Error('翻译服务没有返回结果');
       const failed = results.length - succeeded.length;
+      if (failed > 0) {
+        const firstErr = results.find(result => result?.error)?.error;
+        if (firstErr) recordFailure('translation-partial', firstErr);
+      }
       translated = {
         ...detectDirection(original),
         text: regions.map((region, index) => results[index]?.text || `【未翻译】${region.text}`).join('\n'),
