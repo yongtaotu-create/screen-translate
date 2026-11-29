@@ -40,14 +40,20 @@ async function run() {
   const originalSize = nativeImage.createFromDataURL(messages[0].payload.originalImage).getSize();
   assert.deepEqual(nativeImage.createFromDataURL(messages[0].payload.image).getSize(), { width: originalSize.width * 2, height: originalSize.height * 2 });
   assert.notEqual(messages[1].payload, messages[2].payload, 'drawing should update the copied screenshot');
-  await win.webContents.executeJavaScript(`
-    (() => {document.getElementById('undo').click();dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))})()
+  const undoState = await win.webContents.executeJavaScript(`
+    (() => {
+      const hidden = document.getElementById('undo').hidden;
+      dispatchEvent(new KeyboardEvent('keydown',{key:'v',ctrlKey:true,bubbles:true}));
+      dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      return { hidden };
+    })()
   `);
+  assert.equal(undoState.hidden, true, 'undo button should be hidden from the toolbar');
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.deepEqual(messages.map(message => message.channel), ['selection', 'copy-selection-image', 'copy-selection-image', 'copy-selection-image', 'cancel-selection']);
   const urls = messages.slice(0,4).map(message => message.channel === 'selection' ? message.payload.image : message.payload);
   for (const url of urls) assert.equal(nativeImage.createFromDataURL(url).isEmpty(), false);
-  assert.equal(urls[1], urls[3], 'undo should restore the original image');
+  assert.equal(urls[1], urls[3], 'Ctrl+V undo should restore the original image');
   const translationWindow = new BrowserWindow({
     show: false, width: 800, height: 600,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }

@@ -152,7 +152,8 @@ async function capture() {
 function showResult() {
   if (!resultWindow || resultWindow.isDestroyed()) {
     resultWindow = new BrowserWindow({
-      width: 620, height: 580, minWidth: 420, minHeight: 420,
+      width: 660, height: 640, minWidth: 460, minHeight: 480,
+      backgroundColor: '#0b0f17',
       title: '截屏翻译', autoHideMenuBar: true,
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
     });

@@ -4,54 +4,387 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <style>
-    :root{font-family:system-ui,'Microsoft YaHei',sans-serif;color:#eaf1fb;background:#101722}
-    *{box-sizing:border-box}body{margin:0;padding:22px;min-width:380px}
-    header,.actions,.label,.shortcut-row{display:flex;align-items:center;gap:8px}
-    header,.label{justify-content:space-between}header{margin-bottom:8px}
-    h1{font-size:21px;margin:0}button{border:0;border-radius:8px;background:#2587ea;color:white;padding:9px 13px;cursor:pointer;font:inherit}
-    button:hover{background:#4b9df0}button:disabled{opacity:.55;cursor:default}
-    .secondary{background:#27384e}.secondary:hover{background:#36506e}
-    .shortcut-row{color:#98b5d4;font-size:13px;margin-bottom:14px}.shortcut-row button{padding:4px 9px;font-size:12px}
-    .status{color:#98b5d4;font-size:13px;margin:0 0 17px}.section{margin:15px 0}
-    .label{margin-bottom:7px;color:#afc6dd;font-size:14px}
-    textarea{display:block;resize:vertical;width:100%;min-height:142px;border:1px solid #34465b;border-radius:9px;background:#172331;color:#f1f6fc;padding:12px;font:15px/1.55 system-ui,'Microsoft YaHei',sans-serif}
-    textarea:focus{outline:2px solid #2587ea}.note{color:#829ab4;font-size:12px;line-height:1.5;margin-top:16px}
-    dialog{width:min(420px,calc(100vw - 32px));border:1px solid #34465b;border-radius:12px;background:#172331;color:#eaf1fb;padding:22px;box-shadow:0 18px 60px #0008}
-    dialog::backdrop{background:#0009}dialog h2{margin:0 0 12px;font-size:18px}dialog p{font-size:13px;color:#afc6dd;line-height:1.5}
-    #hotkeyInput,#googleKey,select{width:100%;border:1px solid #4b6681;border-radius:8px;background:#101722;color:white;padding:10px;font:14px system-ui}
-    #hotkeyInput{text-align:center;cursor:pointer}
-    .option-row{display:flex;align-items:center;gap:8px;margin:14px 0;color:#d5e5f5;font-size:14px}.option-row input{width:16px;height:16px}
-    #hotkeyInput:focus{outline:2px solid #2587ea}.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}.error{color:#ff9f9f!important;min-height:18px}
+    :root{
+      --bg:#0b0f17;
+      --surface:#121926;
+      --surface-elev:#172132;
+      --surface-input:#0e1420;
+      --border:rgba(148,179,214,.14);
+      --border-hover:rgba(148,179,214,.28);
+      --text:#eef4fc;
+      --text-muted:#8fa4bd;
+      --text-subtle:#657b96;
+      --accent:#38bdf8;
+      --accent-deep:#2563eb;
+      --success:#34d399;
+      --danger:#f87171;
+      font-family:'Segoe UI Variable','Microsoft YaHei UI',system-ui,sans-serif;
+      color:var(--text);
+      background:var(--bg);
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      min-width:420px;
+      min-height:100vh;
+      padding:22px 24px 20px;
+      background:
+        radial-gradient(680px 260px at 14% -8%, rgba(56,189,248,.13), transparent 65%),
+        radial-gradient(520px 240px at 92% 0%, rgba(37,99,235,.12), transparent 60%),
+        var(--bg);
+      color:var(--text);
+      display:flex;
+      flex-direction:column;
+      gap:14px;
+    }
+    .app-header{
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:12px;
+      padding-bottom:4px;
+    }
+    .brand{display:flex;align-items:center;gap:12px}
+    .brand-icon{
+      width:38px;height:38px;border-radius:11px;
+      background:linear-gradient(135deg,#38bdf8 0%,#2563eb 100%);
+      display:grid;place-items:center;
+      box-shadow:0 8px 20px rgba(37,99,235,.32), inset 0 1px 0 rgba(255,255,255,.28);
+      flex:none;
+    }
+    .brand-icon svg{width:20px;height:20px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+    .brand-text{display:flex;flex-direction:column;gap:2px}
+    .brand-title{display:flex;align-items:center;gap:8px}
+    h1{font-size:19px;font-weight:650;margin:0;letter-spacing:.2px}
+    .badge{
+      font-size:11px;font-weight:600;color:#7dd3fc;
+      background:rgba(56,189,248,.12);
+      border:1px solid rgba(56,189,248,.26);
+      padding:1px 7px;border-radius:999px;
+    }
+    .brand-sub{font-size:12px;color:var(--text-muted)}
+
+    button{
+      border:0;border-radius:9px;cursor:pointer;font:inherit;
+      display:inline-flex;align-items:center;justify-content:center;gap:6px;
+      transition:transform .12s ease, background .15s ease, border-color .15s ease, box-shadow .15s ease, opacity .15s ease;
+    }
+    button:active:not(:disabled){transform:scale(.97)}
+    button:disabled{opacity:.48;cursor:default}
+    button svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+    .primary-btn{
+      background:linear-gradient(135deg,#38bdf8 0%,#2563eb 100%);
+      color:#fff;font-size:13.5px;font-weight:600;
+      padding:9px 16px;
+      box-shadow:0 6px 18px rgba(37,99,235,.34), inset 0 1px 0 rgba(255,255,255,.22);
+    }
+    .primary-btn:hover:not(:disabled){
+      filter:brightness(1.08);
+      box-shadow:0 8px 24px rgba(56,189,248,.36), inset 0 1px 0 rgba(255,255,255,.28);
+    }
+    .secondary{
+      background:rgba(148,179,214,.09);
+      color:#d7e5f7;
+      border:1px solid var(--border);
+      padding:5px 11px;font-size:12px;font-weight:500;
+    }
+    .secondary:hover:not(:disabled){
+      background:rgba(148,179,214,.16);
+      border-color:var(--border-hover);
+      color:#fff;
+    }
+
+    .settings-panel{
+      background:rgba(18,25,38,.86);
+      border:1px solid var(--border);
+      border-radius:14px;
+      padding:4px 14px;
+      box-shadow:0 10px 30px rgba(0,0,0,.22);
+    }
+    .shortcut-row{
+      display:flex;align-items:center;justify-content:space-between;gap:12px;
+      padding:10px 0;
+      font-size:13px;color:var(--text-muted);
+    }
+    .shortcut-row + .shortcut-row{border-top:1px solid rgba(148,179,214,.09)}
+    .row-left{display:flex;align-items:center;gap:10px;min-width:0}
+    .row-icon{
+      width:28px;height:28px;border-radius:8px;
+      background:rgba(148,179,214,.08);
+      color:#8ec8f6;display:grid;place-items:center;flex:none;
+    }
+    .row-icon svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+    .row-info{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+    .row-title{color:var(--text-muted);white-space:nowrap}
+    .row-value{color:var(--text);font-weight:600}
+    .keycap{
+      display:inline-flex;align-items:center;
+      font-family:'Cascadia Code','Consolas',monospace;
+      font-size:12px;font-weight:600;color:#e0f2fe;
+      background:#0e1624;
+      border:1px solid rgba(56,189,248,.28);
+      box-shadow:inset 0 -1px 0 rgba(0,0,0,.45);
+      padding:2px 8px;border-radius:6px;letter-spacing:.3px;
+    }
+    .cs2-pill{
+      display:inline-flex;align-items:center;gap:6px;
+      font-size:12px;font-weight:600;
+      padding:2px 9px;border-radius:999px;
+      background:rgba(52,211,153,.12);color:#6ee7b7;
+      border:1px solid rgba(52,211,153,.24);
+    }
+    .cs2-pill::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--success);box-shadow:0 0 8px var(--success)}
+    .cs2-pill.off{
+      background:rgba(148,179,214,.09);color:var(--text-muted);border-color:var(--border);
+    }
+    .cs2-pill.off::before{background:#64748b;box-shadow:none}
+
+    .status-bar{
+      display:flex;align-items:center;gap:8px;
+      padding:8px 12px;border-radius:10px;
+      background:rgba(18,25,38,.72);
+      border:1px solid var(--border);
+      font-size:12.5px;color:#b4c8df;
+    }
+    .status-dot{
+      width:7px;height:7px;border-radius:50%;
+      background:var(--accent);
+      box-shadow:0 0 10px rgba(56,189,248,.75);
+      flex:none;
+    }
+    .status{margin:0;min-height:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+    .workspace{display:grid;grid-template-columns:1fr;gap:12px;flex:1}
+    .section{
+      background:rgba(18,25,38,.86);
+      border:1px solid var(--border);
+      border-radius:14px;
+      padding:11px 13px 13px;
+      display:flex;flex-direction:column;gap:8px;
+      box-shadow:0 8px 24px rgba(0,0,0,.18);
+    }
+    .label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .label-title{
+      display:inline-flex;align-items:center;gap:7px;
+      font-size:13px;font-weight:600;color:#c7d8ec;
+    }
+    .label-tag{
+      width:3px;height:13px;border-radius:2px;
+      background:linear-gradient(180deg,#38bdf8,#2563eb);
+    }
+    .label-tag.result{background:linear-gradient(180deg,#34d399,#0ea5e9)}
+    .actions{display:flex;align-items:center;gap:6px}
+    textarea{
+      display:block;resize:vertical;width:100%;min-height:92px;flex:1;
+      border:1px solid rgba(148,179,214,.12);
+      border-radius:10px;
+      background:var(--surface-input);
+      color:#f1f6fc;
+      padding:10px 12px;
+      font:14px/1.6 'Segoe UI Variable','Microsoft YaHei UI',system-ui,sans-serif;
+      transition:border-color .15s ease, box-shadow .15s ease;
+    }
+    textarea::placeholder{color:var(--text-subtle)}
+    textarea:focus{outline:none;border-color:rgba(56,189,248,.55);box-shadow:0 0 0 3px rgba(56,189,248,.14)}
+
+    .note{
+      color:var(--text-subtle);
+      font-size:11.5px;line-height:1.55;margin:2px 2px 0;
+      display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+    }
+
+    dialog{
+      width:min(430px,calc(100vw - 32px));
+      border:1px solid rgba(148,179,214,.22);
+      border-radius:16px;
+      background:rgba(18,26,40,.96);
+      color:var(--text);
+      padding:22px 22px 18px;
+      box-shadow:0 24px 70px rgba(0,0,0,.62);
+    }
+    dialog::backdrop{background:rgba(5,9,16,.68);backdrop-filter:blur(6px)}
+    dialog h2{margin:0 0 8px;font-size:17px;font-weight:650}
+    dialog p{font-size:12.5px;color:var(--text-muted);line-height:1.55;margin:8px 0}
+    #hotkeyInput,#googleKey,select{
+      width:100%;
+      border:1px solid rgba(148,179,214,.22);
+      border-radius:10px;
+      background:#0c121e;
+      color:#fff;
+      padding:10px 12px;
+      font:13.5px inherit;
+      transition:border-color .15s ease, box-shadow .15s ease;
+    }
+    #hotkeyInput:focus,#googleKey:focus,select:focus{
+      outline:none;border-color:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,.18);
+    }
+    #hotkeyInput{
+      text-align:center;cursor:pointer;font-family:'Cascadia Code','Consolas',monospace;
+      font-size:15px;font-weight:600;letter-spacing:.6px;padding:13px;
+      color:#7dd3fc;
+    }
+    .option-row{
+      display:flex;align-items:center;gap:9px;margin:14px 0 6px;
+      color:#dce9f7;font-size:13.5px;cursor:pointer;
+    }
+    .option-row input{width:16px;height:16px;accent-color:#38bdf8;cursor:pointer}
+    .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+    .error{color:var(--danger)!important;min-height:18px;font-size:12px!important}
   </style>
 </head>
 <body>
-  <header><h1>截屏翻译</h1><div class="actions"><button id="capture">截屏翻译</button></div></header>
-  <div class="shortcut-row"><span>截屏快捷键：<strong id="hotkeyLabel">Ctrl + Shift + T</strong></span><button class="secondary" id="settings">修改</button></div>
-  <div class="shortcut-row"><span>翻译服务：<strong id="providerLabel">Google 翻译（免费）</strong></span><button class="secondary" id="translationSettings">设置</button></div>
-  <div class="shortcut-row"><span>CS2 术语模式：<strong id="cs2Label">已开启</strong></span><button class="secondary" id="toggleCs2">关闭</button></div>
-  <p class="status" id="status">按快捷键，或点击上方按钮</p>
-  <div class="section"><div class="label"><span>识别文字</span><div class="actions"><button class="secondary" id="retranslate">重新翻译</button><button class="secondary" id="copyOriginal">复制</button></div></div><textarea id="original" placeholder="框选屏幕上的文字后，识别结果会显示在这里"></textarea></div>
-  <div class="section"><div class="label"><span id="translationLabel">翻译结果</span><button class="secondary" id="copyTranslated">复制</button></div><textarea id="translated" readonly placeholder="翻译结果会显示在这里"></textarea></div>
-  <p class="note">采用本地 PaddleOCR (PP-OCRv4) 神经网络识字，支持深色背景、游戏画面与中英混排，识字完全离线。译文自动融合原图背景色并统一排版。</p>
-  <dialog id="translationDialog"><h2>翻译设置</h2><p>默认使用免费的 Google 翻译通道（不可达时自动切换 MyMemory 兜底）。也可配置 Google Cloud API Key。</p><select id="provider"><option value="google-free">Google 翻译（免费推荐）</option><option value="mymemory">MyMemory（免费备用）</option><option value="google">Google Cloud Translation（API Key）</option></select><p>Google API Key（仅选择 Google Cloud 时需要；已保存时留空保持原值）</p><input id="googleKey" type="password" autocomplete="off" placeholder="输入 API Key"><label class="option-row"><input id="cs2Mode" type="checkbox" checked>启用 CS2 常用术语翻译</label><p>常见报点和短指令优先按 CS2 语境翻译，其他内容继续使用所选服务。</p><p class="error" id="translationError"></p><div class="dialog-actions"><button class="secondary" id="cancelTranslation">取消</button><button id="saveTranslation">保存</button></div></dialog>
-  <dialog id="hotkeyDialog"><h2 id="hotkeyDialogTitle">设置截屏快捷键</h2><p>点击下方区域，直接按下新组合键。需包含 Ctrl、Alt、Shift 或 Win，并加一个字母、数字或 F1–F12。</p><input id="hotkeyInput" readonly placeholder="点击后按快捷键"><p class="error" id="hotkeyError"></p><div class="dialog-actions"><button class="secondary" id="cancelHotkey">取消</button><button id="saveHotkey" disabled>保存</button></div></dialog>
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 10h8M12 10v6M9.5 16h5"/></svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-title"><h1>截屏翻译</h1><span class="badge">PP-OCRv4</span></div>
+        <span class="brand-sub">离线神经网络识字 · 原图融合排版</span>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="primary-btn" id="capture">
+        <svg viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><rect x="8" y="8" width="8" height="8" rx="1.5"/></svg>
+        <span>截屏翻译</span>
+      </button>
+    </div>
+  </header>
+
+  <section class="settings-panel">
+    <div class="shortcut-row">
+      <div class="row-left">
+        <span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg></span>
+        <span class="row-info"><span class="row-title">截屏快捷键</span><strong class="keycap" id="hotkeyLabel">Ctrl + Shift + T</strong></span>
+      </div>
+      <button class="secondary" id="settings">修改</button>
+    </div>
+    <div class="shortcut-row">
+      <div class="row-left">
+        <span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span>
+        <span class="row-info"><span class="row-title">翻译服务</span><strong class="row-value" id="providerLabel">Google 翻译（免费）</strong></span>
+      </div>
+      <button class="secondary" id="translationSettings">设置</button>
+    </div>
+    <div class="shortcut-row">
+      <div class="row-left">
+        <span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></span>
+        <span class="row-info"><span class="row-title">CS2 术语模式</span><strong class="cs2-pill" id="cs2Label">已开启</strong></span>
+      </div>
+      <button class="secondary" id="toggleCs2">关闭</button>
+    </div>
+  </section>
+
+  <div class="status-bar">
+    <span class="status-dot" id="statusDot"></span>
+    <p class="status" id="status">按快捷键，或点击上方按钮开始截屏翻译</p>
+  </div>
+
+  <main class="workspace">
+    <div class="section">
+      <div class="label">
+        <span class="label-title"><span class="label-tag"></span><span>识别文字</span></span>
+        <div class="actions">
+          <button class="secondary" id="retranslate">重新翻译</button>
+          <button class="secondary" id="copyOriginal">复制</button>
+        </div>
+      </div>
+      <textarea id="original" placeholder="框选屏幕上的文字后，识别结果会显示在这里"></textarea>
+    </div>
+    <div class="section">
+      <div class="label">
+        <span class="label-title"><span class="label-tag result"></span><span id="translationLabel">翻译结果</span></span>
+        <button class="secondary" id="copyTranslated">复制</button>
+      </div>
+      <textarea id="translated" readonly placeholder="翻译结果会显示在这里"></textarea>
+    </div>
+  </main>
+
+  <p class="note">
+    <span>本地 PaddleOCR 离线识字，支持深色背景与游戏界面；截图页按 Ctrl + V 可快速撤销标注。</span>
+  </p>
+
+  <dialog id="translationDialog">
+    <h2>翻译设置</h2>
+    <p>默认使用免费的 Google 翻译通道（不可达时自动切换 MyMemory 兜底），也可配置 Google Cloud API Key。</p>
+    <select id="provider">
+      <option value="google-free">Google 翻译（免费推荐）</option>
+      <option value="mymemory">MyMemory（免费备用）</option>
+      <option value="google">Google Cloud Translation（API Key）</option>
+    </select>
+    <p>Google API Key（仅选择 Google Cloud 时需要；已保存时留空保持原值）</p>
+    <input id="googleKey" type="password" autocomplete="off" placeholder="输入 API Key">
+    <label class="option-row"><input id="cs2Mode" type="checkbox" checked>启用 CS2 常用术语翻译</label>
+    <p>常见报点和短指令优先按 CS2 语境翻译，其他内容继续使用所选服务。</p>
+    <p class="error" id="translationError"></p>
+    <div class="dialog-actions">
+      <button class="secondary" id="cancelTranslation">取消</button>
+      <button class="primary-btn" id="saveTranslation">保存设置</button>
+    </div>
+  </dialog>
+
+  <dialog id="hotkeyDialog">
+    <h2 id="hotkeyDialogTitle">设置截屏快捷键</h2>
+    <p>点击下方输入框并直接按下新组合键，需包含 Ctrl、Alt、Shift 或 Win，加字母、数字或 F1–F12。</p>
+    <input id="hotkeyInput" readonly placeholder="点击后按下快捷键">
+    <p class="error" id="hotkeyError"></p>
+    <div class="dialog-actions">
+      <button class="secondary" id="cancelHotkey">取消</button>
+      <button class="primary-btn" id="saveHotkey" disabled>保存快捷键</button>
+    </div>
+  </dialog>
+
   <script>
     const $=id=>document.getElementById(id);
     let pendingHotkey='',cs2Enabled=true;
     function label(value){return value.replaceAll('+',' + ').replace('Control','Ctrl').replace('Super','Win')}
     function providerText(value){return value==='google'?'Google Cloud Translation':value==='mymemory'?'MyMemory':'Google 翻译（免费）'}
+    function flashCopy(btn){
+      const prev=btn.textContent;
+      btn.textContent='已复制 ✓';
+      setTimeout(()=>{ if(btn.textContent==='已复制 ✓') btn.textContent=prev; },1200);
+    }
     api.invoke('get-hotkey').then(data=>$('hotkeyLabel').textContent=data.label);
-    function showCs2Mode(enabled){cs2Enabled=enabled;$('cs2Mode').checked=enabled;$('cs2Label').textContent=enabled?'已开启':'已关闭';$('toggleCs2').textContent=enabled?'关闭':'开启'}
-    api.invoke('get-translation-settings').then(data=>{$('providerLabel').textContent=providerText(data.provider);$('provider').value=data.provider||'google-free';$('googleKey').placeholder=data.hasApiKey?'已保存 API Key；留空保持原值':'输入 API Key';showCs2Mode(data.cs2Mode)});
-    $('toggleCs2').onclick=async()=>{const next=!cs2Enabled;const result=await api.invoke('set-cs2-mode',next);if(result.ok){showCs2Mode(next);$('status').textContent=`CS2 术语模式已${next?'开启':'关闭'}`}else $('status').textContent=result.error};
+    function showCs2Mode(enabled){
+      cs2Enabled=enabled;
+      $('cs2Mode').checked=enabled;
+      $('cs2Label').textContent=enabled?'已开启':'已关闭';
+      $('cs2Label').classList.toggle('off',!enabled);
+      $('toggleCs2').textContent=enabled?'关闭':'开启';
+    }
+    api.invoke('get-translation-settings').then(data=>{
+      $('providerLabel').textContent=providerText(data.provider);
+      $('provider').value=data.provider||'google-free';
+      $('googleKey').placeholder=data.hasApiKey?'已保存 API Key；留空保持原值':'输入 API Key';
+      showCs2Mode(data.cs2Mode);
+    });
+    $('toggleCs2').onclick=async()=>{
+      const next=!cs2Enabled;
+      const result=await api.invoke('set-cs2-mode',next);
+      if(result.ok){showCs2Mode(next);$('status').textContent=`CS2 术语模式已${next?'开启':'关闭'}`}
+      else $('status').textContent=result.error;
+    };
     $('translationSettings').onclick=()=>{$('cs2Mode').checked=cs2Enabled;$('translationError').textContent='';$('translationDialog').showModal()};
     $('cancelTranslation').onclick=()=>{$('cs2Mode').checked=cs2Enabled;$('translationDialog').close()};
-    $('saveTranslation').onclick=async()=>{const result=await api.invoke('set-translation-settings',{provider:$('provider').value,apiKey:$('googleKey').value,cs2Mode:$('cs2Mode').checked});if(!result.ok){$('translationError').textContent=result.error;return}$('providerLabel').textContent=providerText($('provider').value);showCs2Mode($('cs2Mode').checked);$('googleKey').value='';$('translationDialog').close()};
+    $('saveTranslation').onclick=async()=>{
+      const result=await api.invoke('set-translation-settings',{provider:$('provider').value,apiKey:$('googleKey').value,cs2Mode:$('cs2Mode').checked});
+      if(!result.ok){$('translationError').textContent=result.error;return}
+      $('providerLabel').textContent=providerText($('provider').value);
+      showCs2Mode($('cs2Mode').checked);
+      $('googleKey').value='';
+      $('translationDialog').close();
+    };
     $('capture').onclick=()=>api.send('capture');
-    $('copyOriginal').onclick=()=>api.send('copy',$('original').value);
-    $('copyTranslated').onclick=()=>api.send('copy',$('translated').value);
+    $('copyOriginal').onclick=()=>{const v=$('original').value;api.send('copy',v);if(v.trim())flashCopy($('copyOriginal'))};
+    $('copyTranslated').onclick=()=>{const v=$('translated').value;api.send('copy',v);if(v.trim())flashCopy($('copyTranslated'))};
     function showTranslation(value){$('translated').value=value.text;$('translationLabel').textContent=value.label}
-    $('retranslate').onclick=async()=>{const text=$('original').value.trim();if(!text)return;$('status').textContent='正在翻译…';try{showTranslation(await api.invoke('translate-text',text));$('status').textContent='完成'}catch(e){$('status').textContent='翻译失败：'+e.message}};
+    $('retranslate').onclick=async()=>{
+      const text=$('original').value.trim();if(!text)return;
+      $('status').textContent='正在翻译…';
+      try{showTranslation(await api.invoke('translate-text',text));$('status').textContent='翻译完成'}
+      catch(e){$('status').textContent='翻译失败：'+e.message}
+    };
     function openHotkeyDialog(){pendingHotkey='';$('hotkeyInput').value='';$('hotkeyError').textContent='';$('saveHotkey').disabled=true;$('hotkeyDialog').showModal();$('hotkeyInput').focus()}
     $('settings').onclick=openHotkeyDialog;
     $('cancelHotkey').onclick=()=>$('hotkeyDialog').close();
@@ -64,11 +397,18 @@
     });
     $('saveHotkey').onclick=async()=>{
       $('saveHotkey').disabled=true;
-      try{const result=await api.invoke('set-hotkey',pendingHotkey);if(!result.ok){$('hotkeyError').textContent=result.error;$('saveHotkey').disabled=false;return}$('hotkeyLabel').textContent=result.label;$('hotkeyDialog').close();$('status').textContent=`快捷键已设置为 ${result.label}`}
-      catch(e){$('hotkeyError').textContent=e.message;$('saveHotkey').disabled=false}
+      try{
+        const result=await api.invoke('set-hotkey',pendingHotkey);
+        if(!result.ok){$('hotkeyError').textContent=result.error;$('saveHotkey').disabled=false;return}
+        $('hotkeyLabel').textContent=result.label;
+        $('hotkeyDialog').close();
+        $('status').textContent=`快捷键已设置为 ${result.label}`;
+      }catch(e){$('hotkeyError').textContent=e.message;$('saveHotkey').disabled=false}
     };
     api.on('status',s=>{$('status').textContent=s;if(s==='正在识别文字…'){$('original').value='';$('translated').value=''}});
-    api.on('original',s=>$('original').value=s);api.on('translated',showTranslation);api.on('error',s=>$('status').textContent='失败：'+s);
+    api.on('original',s=>$('original').value=s);
+    api.on('translated',showTranslation);
+    api.on('error',s=>$('status').textContent='失败：'+s);
   </script>
 </body>
 </html>
