@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { translate, translateBatch, resetCircuitBreaker } = require('../translation');
+const { translate, translateBatch, resetBingSession } = require('../translation');
 
 async function run() {
   // 1. MyMemory 兼容性 + HTML 实体解码 + 缓存
@@ -16,47 +16,49 @@ async function run() {
   assert.equal((await translate('Go B now\nTake mid', { provider: 'mymemory', cs2Mode: false })).text, result.text);
   assert.equal(requests.length, 1, 'repeated callouts should reuse the successful translation');
 
-  // 2. Google 免费通道 + 批量合并翻译 + CS2 术语优先命中
-  resetCircuitBreaker();
-  let googleCalls = 0;
+  // 2. 必应国内直连翻译 + 批量合并 + CS2 术语优先命中
+  resetBingSession();
+  let bingInitCalls = 0;
+  let bingTransCalls = 0;
   global.fetch = async (url, opts) => {
-    googleCalls++;
     const u = String(url);
-    assert.ok(u.includes('translate.googleapis.com/translate_a/single'));
-    const body = new URLSearchParams(opts.body).get('q');
-    const translated = body
-      .replace('Open settings menu', '打开设置菜单')
-      .replace('Save changes now', '立即保存更改');
-    return { ok: true, json: async () => ([[[translated, body]]]) };
+    if (u.includes('cn.bing.com/translator')) {
+      bingInitCalls++;
+      return {
+        ok: true,
+        headers: { getSetCookie: () => ['MUID=abc123; path=/'] },
+        text: async () => '<html><div data-iid="translator.5023"></div><script>IG:"TESTIG123";params_AbusePreventionHelper=[170000,"TOK999",3600000];</script></html>'
+      };
+    }
+    if (u.includes('cn.bing.com/ttranslatev3')) {
+      bingTransCalls++;
+      const text = new URLSearchParams(opts.body).get('text');
+      const translated = text
+        .replace('Open settings menu', '打开设置菜单')
+        .replace('Save changes now', '立即保存更改');
+      return { ok: true, json: async () => ([{ translations: [{ text: translated }] }]) };
+    }
+    throw new Error('Unexpected URL: ' + u);
   };
-  const batch = await translateBatch(['rotate b', 'Open settings menu', 'Save changes now'], { provider: 'google-free', cs2Mode: true });
+  const batch = await translateBatch(['rotate b', 'Open settings menu', 'Save changes now'], { provider: 'bing', cs2Mode: true });
   assert.equal(batch[0].text, '转 B', 'CS2 callout should hit local glossary without network');
   assert.equal(batch[1].text, '打开设置菜单');
   assert.equal(batch[2].text, '立即保存更改');
-  assert.equal(googleCalls, 1, 'multiple non-glossary regions should be batched in a single request');
+  assert.equal(bingInitCalls, 1);
+  assert.equal(bingTransCalls, 1, 'multiple non-glossary regions should be batched in a single Bing request');
 
-  // 3. Google 免费通道遇 429 限流时触发快速熔断并打包降级到 MyMemory，后续条目不再重复请求 Google
-  resetCircuitBreaker();
-  let google429Calls = 0;
-  let myMemoryBatchCalls = 0;
+  // 3. 必应失败时自动降级 MyMemory 兜底
+  resetBingSession();
   global.fetch = async url => {
     const u = String(url);
-    if (u.includes('translate.googleapis.com')) {
-      google429Calls++;
-      return { ok: false, status: 429, json: async () => ({}) };
+    if (u.includes('cn.bing.com')) return { ok: false, status: 503 };
+    if (u.includes('api.mymemory.translated.net')) {
+      return { ok: true, json: async () => ({ responseStatus: 200, responseData: { translatedText: '购买护甲' } }) };
     }
-    myMemoryBatchCalls++;
-    const q = new URL(u).searchParams.get('q');
-    const translated = q
-      .replace('Play Competitive', '开始竞技')
-      .replace('Accept Match', '接受比赛')
-      .replace('Buy Armor', '购买护甲');
-    return { ok: true, json: async () => ({ responseStatus: 200, responseData: { translatedText: translated } }) };
+    throw new Error('Unexpected URL: ' + u);
   };
-  const fallbackBatch = await translateBatch(['Play Competitive', 'Accept Match', 'Buy Armor'], { provider: 'google-free', cs2Mode: false });
-  assert.equal(google429Calls, 1, 'circuit breaker should trip after first 429 without retrying google-free');
-  assert.equal(myMemoryBatchCalls, 1, 'mymemory fallback should batch short items together');
-  assert.deepEqual(fallbackBatch.map(r => r.text), ['开始竞技', '接受比赛', '购买护甲']);
+  const fallbackRes = await translate('Buy Armor', { provider: 'bing', cs2Mode: false });
+  assert.equal(fallbackRes.text, '购买护甲');
 
   // 4. 超时错误提示
   global.fetch = async () => { const error = new Error('timed out'); error.name = 'TimeoutError'; throw error; };

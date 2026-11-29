@@ -20,7 +20,7 @@ let busy = false;
 let capturePending = false;
 let recognizing = false;
 let activeJobId = 0;
-let translationSettings = { provider: 'google-free', apiKey: '', cs2Mode: true, providerExplicit: false };
+let translationSettings = { provider: 'bing', apiKey: '', cs2Mode: true, providerExplicit: false };
 
 const ocrEngine = new PaddleOcrEngine(__dirname);
 
@@ -274,7 +274,7 @@ ipcMain.handle('set-cs2-mode', (_event, enabled) => {
   catch (error) { translationSettings.cs2Mode = previous; return { ok: false, error: `保存失败：${error.message}` }; }
 });
 ipcMain.handle('set-translation-settings', (_event, value) => {
-  if (!['google-free', 'mymemory', 'google'].includes(value?.provider)) return { ok: false, error: '无效的翻译服务' };
+  if (!['bing', 'mymemory', 'google'].includes(value?.provider)) return { ok: false, error: '无效的翻译服务' };
   const previous = translationSettings;
   translationSettings = {
     provider: value.provider,
@@ -330,10 +330,10 @@ app.whenReady().then(() => {
   try {
     const saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
     if (validHotkey(saved.hotkey)) hotkey = saved.hotkey;
-    if (['google-free', 'mymemory', 'google'].includes(saved.provider)) {
-      // 从旧版默认 mymemory 平滑升级到更准更快的 google-free（保留用户手动选择）
-      if (saved.provider === 'mymemory' && !saved.providerExplicit) {
-        translationSettings.provider = 'google-free';
+    if (['bing', 'google-free', 'mymemory', 'google'].includes(saved.provider)) {
+      // 从旧版 google-free 或未显式选择的 mymemory 平滑升级到国内直连的 bing
+      if (saved.provider === 'google-free' || (saved.provider === 'mymemory' && !saved.providerExplicit)) {
+        translationSettings.provider = 'bing';
       } else {
         translationSettings.provider = saved.provider;
         translationSettings.providerExplicit = !!saved.providerExplicit;

@@ -263,7 +263,7 @@
     <div class="shortcut-row">
       <div class="row-left">
         <span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span>
-        <span class="row-info"><span class="row-title">翻译服务</span><strong class="row-value" id="providerLabel">Google 翻译（免费）</strong></span>
+        <span class="row-info"><span class="row-title">翻译服务</span><strong class="row-value" id="providerLabel">必应翻译（国内直连）</strong></span>
       </div>
       <button class="secondary" id="translationSettings">设置</button>
     </div>
@@ -307,9 +307,9 @@
 
   <dialog id="translationDialog">
     <h2>翻译设置</h2>
-    <p>默认使用免费的 Google 翻译通道（不可达时自动切换 MyMemory 兜底），也可配置 Google Cloud API Key。</p>
+    <p>默认使用国内直连的微软必应翻译（无需代理，失败自动切换 MyMemory 兜底），也可配置 Google Cloud API Key。</p>
     <select id="provider">
-      <option value="google-free">Google 翻译（免费推荐）</option>
+      <option value="bing">必应翻译（国内直连推荐）</option>
       <option value="mymemory">MyMemory（免费备用）</option>
       <option value="google">Google Cloud Translation（API Key）</option>
     </select>
@@ -339,7 +339,7 @@
     const $=id=>document.getElementById(id);
     let pendingHotkey='',cs2Enabled=true;
     function label(value){return value.replaceAll('+',' + ').replace('Control','Ctrl').replace('Super','Win')}
-    function providerText(value){return value==='google'?'Google Cloud Translation':value==='mymemory'?'MyMemory':'Google 翻译（免费）'}
+    function providerText(value){return value==='google'?'Google Cloud Translation':value==='mymemory'?'MyMemory':'必应翻译（国内直连）'}
     function flashCopy(btn){
       const prev=btn.textContent;
       btn.textContent='已复制 ✓';
@@ -355,7 +355,7 @@
     }
     api.invoke('get-translation-settings').then(data=>{
       $('providerLabel').textContent=providerText(data.provider);
-      $('provider').value=data.provider||'google-free';
+      $('provider').value=data.provider||'bing';
       $('googleKey').placeholder=data.hasApiKey?'已保存 API Key；留空保持原值':'输入 API Key';
       showCs2Mode(data.cs2Mode);
     });

@@ -1,6 +1,6 @@
 {
   "name": "screen-translate",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "private": true,
   "description": "Windows screenshot OCR and translation powered by PaddleOCR (PP-OCRv4)",
   "main": "main.js",
@@ -24,6 +24,7 @@
       "zh-CN"
     ],
     "compression": "maximum",
+    "afterPack": "./scripts/after-pack.cjs",
     "asar": true,
     "asarUnpack": [
       "**/*.node",
@@ -54,7 +55,9 @@
       "!**/node_modules/@gutenye/ocr-models/assets/**",
       "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
       "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**",
-      "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/DirectML.dll",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/dxcompiler.dll"
     ],
     "win": {
       "target": "portable",
